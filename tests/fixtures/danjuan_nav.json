@@ -1,0 +1,29 @@
+{
+ "data": {
+  "items": [
+   {
+    "date": "2026-12-01",
+    "nav": "1.0460",
+    "percentage": "-3.33",
+    "value": "1.0460"
+   },
+   {
+    "date": "2026-11-30",
+    "nav": "1.0820",
+    "percentage": "6.6",
+    "value": "1.0820"
+   },
+   {
+    "date": "2026-11-27",
+    "nav": "1.0150",
+    "percentage": "12.78",
+    "value": "1.0150"
+   }
+  ],
+  "current_page": 1,
+  "size": 3,
+  "total_items": 6046,
+  "total_pages": 2016
+ },
+ "result_code": 0
+}

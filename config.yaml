@@ -1,0 +1,36 @@
+# fund_fetcher 配置示例
+# 所有 6 位基金代码建议加引号，避免被 YAML 当成数字（如 000001 -> 1）。
+
+# 基金池：sync/info --all 时使用
+funds:
+  - "011036"
+  - "025857"
+  - "019052"
+
+# 启用的数据源；命令行 --sources 可临时覆盖
+# 可选：eastmoney（天天基金）、danjuan（蛋卷）、sina（新浪财经）
+sources:
+  - eastmoney
+  - danjuan
+  - sina
+
+# 数据目录：每个数据源一个独立 SQLite 文件（<data_dir>/<source>.db）
+data_dir: ./data
+
+# 可选：把运行日志同时写入文件
+# log_dir: ./data/_logs
+
+http:
+  timeout: 20        # 单次请求超时（秒）
+  retries: 3         # 失败重试次数
+  backoff: 1.5       # 指数退避基数（秒）
+  rate_limit: 0.5    # 同一数据源两次请求的最小间隔（秒），防封
+  workers: 4         # 并发线程数
+
+incremental:
+  overlap_days: 7    # 增量时额外回补的天数，用于吸收历史净值修正
+  max_pages: 500     # 单次最大翻页数，防止接口异常导致死循环
+  page_size:         # 每个数据源每页条数（东财上限 20）
+    eastmoney: 20
+    danjuan: 100
+    sina: 100

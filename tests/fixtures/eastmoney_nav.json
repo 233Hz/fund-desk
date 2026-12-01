@@ -1,0 +1,64 @@
+{
+ "Data": {
+  "LSJZList": [
+   {
+    "FSRQ": "2026-12-01",
+    "DWJZ": "1.0460",
+    "LJJZ": "3.6190",
+    "SDATE": null,
+    "ACTUALSYI": "",
+    "NAVTYPE": "1",
+    "JZZZL": "-3.33",
+    "SGZT": "开放申购",
+    "SHZT": "开放赎回",
+    "FHFCZ": "",
+    "FHFCZ10": "",
+    "FHFCBZ": "",
+    "DTYPE": null,
+    "FHSP": ""
+   },
+   {
+    "FSRQ": "2026-11-30",
+    "DWJZ": "1.0820",
+    "LJJZ": "3.6550",
+    "SDATE": null,
+    "ACTUALSYI": "",
+    "NAVTYPE": "1",
+    "JZZZL": "6.60",
+    "SGZT": "开放申购",
+    "SHZT": "开放赎回",
+    "FHFCZ": "",
+    "FHFCZ10": "",
+    "FHFCBZ": "",
+    "DTYPE": null,
+    "FHSP": ""
+   },
+   {
+    "FSRQ": "2026-11-27",
+    "DWJZ": "1.0150",
+    "LJJZ": "3.5880",
+    "SDATE": null,
+    "ACTUALSYI": "",
+    "NAVTYPE": "1",
+    "JZZZL": "12.78",
+    "SGZT": "开放申购",
+    "SHZT": "开放赎回",
+    "FHFCZ": "",
+    "FHFCZ10": "",
+    "FHFCBZ": "",
+    "DTYPE": null,
+    "FHSP": ""
+   }
+  ],
+  "FundType": "002",
+  "SYType": null,
+  "isNewType": false,
+  "Feature": "215"
+ },
+ "ErrCode": 0,
+ "ErrMsg": null,
+ "TotalCount": 6056,
+ "Expansion": null,
+ "PageSize": 3,
+ "PageIndex": 1
+}

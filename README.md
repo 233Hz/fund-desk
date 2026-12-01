@@ -1,0 +1,203 @@
+# fund_fetcher
+
+按数据源分库拉取公募基金**历史净值**与**基础信息**，支持全量与增量同步。
+
+## 特性
+
+- 配置 6 位公募基金代码，支持 `--codes` 临时指定或 `--all` 使用配置列表
+- 内置 3 个数据源，**每个数据源一个独立 SQLite 库**，互不干扰
+- 全量 / 增量两种模式，增量自动回补最近 N 天以吸收分红、拆分导致的净值修正
+- 单基金、单数据源失败互不影响；失败原因写入数据库并汇总到退出码
+- 当日净值未发布只提示"待更新"，不算失败（不内置节假日表）
+- 净值以原始字符串存储，不做浮点转换，保留 `1.0460` 这类尾零
+
+## 安装
+
+```bash
+pip install -r requirements.txt
+```
+
+Python 3.10+（开发环境 3.12）。
+
+## 快速开始
+
+```bash
+# 1. 首次全量拉取（按配置文件的基金池与数据源）
+python -m fund_fetcher sync --all --mode full
+
+# 2. 之后增量更新
+python -m fund_fetcher sync --all
+
+# 3. 查看本地状态
+python -m fund_fetcher status
+
+# 4. 导出给 Excel / pandas 用
+python -m fund_fetcher export --source eastmoney --code 000001 --format csv
+```
+
+## 命令
+
+| 命令 | 说明 |
+|---|---|
+| `sync` | 拉取净值。`--mode full\|incremental`（默认 incremental）、`--since`/`--until`、`--dry-run` |
+| `info` | 只拉取基金基础信息（名称、类型、经理、公司、规模、风险等级等） |
+| `status` | 查看各数据源各基金的最新净值日、条数、状态、上次错误 |
+| `export` | 导出为 CSV / JSON，默认写入 `data/exports/` |
+| `sources` | 列出可用数据源 |
+| `web` | 启动数据浏览网站（`--host` / `--port` / `--no-open`） |
+
+通用参数：`--codes 000001,110022`、`--all`、`--sources eastmoney,danjuan`、`--workers 4`、`--config config.yaml`。
+
+## 数据源
+
+| 名称 | 说明 | 日增长率 | 备注 |
+|---|---|---|---|
+| `eastmoney` | 天天基金 | 接口直出 | 单页最多 20 条；不返回基金经理 |
+| `danjuan` | 蛋卷基金 | 接口直出 | 不返回累计净值 |
+| `sina` | 新浪财经 | 否，自动用相邻净值补算 | 信息字段较少，适合交叉校验 |
+
+新增数据源：在 `fund_fetcher/sources/` 下实现 `Source` 的两个方法，并在 `sources/__init__.py` 的 `REGISTRY` 注册即可。
+
+## 存储结构
+
+```
+data/
+  eastmoney.db      # 每个数据源一个库
+  danjuan.db
+  sina.db
+  exports/
+```
+
+每个库包含 4 张表：
+
+```sql
+nav         (code, date, nav, acc_nav, change_pct)   -- 主键 (code, date)
+fund        (code, name, full_name, fund_type, company, manager,
+             risk_level, found_date, scale, scale_date, status, raw_json, updated_at)
+sync_state  (code, latest_date, last_sync_at, last_mode, last_status,
+             row_count, last_error, pending_note)
+sync_log    (id, code, mode, started_at, finished_at,
+             fetched, inserted, updated, status, message)
+```
+
+- `nav` 与 `acc_nav` 是 **TEXT**，需要计算时用 `CAST(nav AS REAL)`。
+- `scale` 统一为**亿元**（新浪不提供）。
+- 写入使用 `INSERT ... ON CONFLICT DO UPDATE`，重复执行天然幂等。
+
+常用查询：
+
+```sql
+-- 最近 30 个交易日的净值
+SELECT date, nav, acc_nav, change_pct FROM nav
+WHERE code = '000001' ORDER BY date DESC LIMIT 30;
+
+-- 某基金各数据源对比（分别打开不同库）
+ATTACH 'data/danjuan.db' AS dj;
+SELECT a.date, a.nav AS em_nav, b.nav AS dj_nav
+FROM nav a LEFT JOIN dj.nav b ON a.date = b.date
+WHERE a.code = '000001' ORDER BY a.date DESC LIMIT 10;
+```
+
+## 全量与增量
+
+- **full**：从最新一页翻到最早一页，`--since/--until` 可限定区间。
+- **incremental**：读取本地最新净值日，从最新页往前翻到 `最新日 - overlap_days`；本地无数据时自动退化为全量。
+- `overlap_days`（默认 7）用于覆盖基金分红、拆分后对历史净值的修正。
+- `max_pages` 防止接口异常时无限翻页；触顶会记录警告。
+- 同步新基金时会顺带补拉一次基础信息，`--no-info` 可关闭。
+
+## 退出码
+
+| 码 | 含义 |
+|---|---|
+| 0 | 全部成功（含"当日净值未发布"的待更新状态） |
+| 1 | 有任务失败（网络 / 解析 / 数据源无数据） |
+| 2 | 配置或参数错误 |
+
+## 网页查看
+
+```bash
+python -m fund_fetcher web            # 默认 http://127.0.0.1:8000/，自动打开浏览器
+python -m fund_fetcher web --port 9000 --no-open
+python -m fund_fetcher web --host 0.0.0.0     # 局域网访问（无鉴权，勿暴露公网）
+```
+
+页面能力：
+
+- **概览**：只展示「配置」页选中的那一个数据源（基金数、记录数、最近同步、基金清单）
+- **基金详情**：基础信息；支付宝式单线净值走势（近1月 / 近3月 / 近6月 / 近1年 / 近3年 / 成立来，单位净值与累计净值切换，悬停显示当日净值与日涨跌幅）；日线明细表分页；CSV 下载
+- **持仓**：上传支付宝交易截图自动识别买卖并计算持仓（详见下节）；支持手动补录、删除、清空
+- **数据源对比**：同一代码在各源的累计收益率曲线与一致性偏差统计
+- **同步状态**：各源各基金的最新日期、状态、最近任务日志
+- **配置与数据管理**：
+  - 切换当前数据源（全局生效，持久化到 `data/settings.json`）
+  - 基金池增删并保存回 `config.yaml`（保留注释，首次写入留 `.bak`）
+  - 一键增量更新 / 全量拉取，后台线程执行、页面实时进度、可取消；可切换页面不中断
+  - 查看运行参数、各数据源文件大小与记录数
+  - 按数据源或整只基金删除本地数据（同步进行中会拒绝删除）
+
+技术栈：Flask + 原生 JS + ECharts（已内置在 `static/vendor/echarts.min.js`，无需联网）。
+界面为支付宝风格浅色主题：桌面端左侧基金栏 + 右侧内容，移动端自动切换为顶部横向基金选择，390px 起可用。
+读接口直接查 `data/<source>.db`；写操作只有三个：改基金池、触发同步、删除数据。
+
+| 接口 | 说明 |
+|---|---|
+| `GET /api/overview` | 总览与基金清单 |
+| `GET /api/fund/<source>/<code>` | 单基金信息与最新净值 |
+| `GET /api/nav/<source>/<code>?start=&end=` | 净值序列 |
+| `GET /api/compare?code=` | 多源对比与偏差 |
+| `GET /api/status` | 同步状态与日志 |
+| `GET /api/export/<source>/<code>.csv` | 导出 CSV |
+| `GET /api/config` | 配置快照、存储概况 |
+| `GET /api/settings` | 当前数据源 |
+| `PUT /api/settings` | 切换当前数据源（`{active_source}`） |
+| `PUT /api/config/funds` | 保存基金池到 config.yaml |
+| `POST /api/sync` | 启动后台同步（`{mode, codes, sources}`） |
+| `GET /api/jobs/current` | 当前/最近一次同步任务进度 |
+| `POST /api/jobs/cancel` | 取消排队中的任务 |
+| `DELETE /api/fund/<source>/<code>` | 删除某只基金在单个数据源的数据 |
+| `DELETE /api/fund/<code>` | 删除某只基金在所有数据源的数据 |
+
+同步任务同一时间只允许一个；`/api/sync` 在已有任务运行时返回 409。网页关闭不影响后台任务，重新打开会接着显示进度。
+
+基金详情支持深链接到指定视图，例如 `#/fund/eastmoney/000001?mode=acc&range=1Y`
+（`mode`：`nav` / `acc`，`range`：`1M` / `3M` / `6M` / `1Y` / `3Y` / `ALL`）。
+
+## 持仓（支付宝截图导入）
+
+在「持仓」页上传支付宝「基金 → 交易记录」长截图，自动识别买入 / 卖出并计算持仓：
+
+- 识别结果先确认再入库：**交易关闭 / 已撤销的记录直接过滤**，不展示也不入库；可修改基金代码
+- **指标**：与支付宝口径一致：持仓金额、持仓成本价、持仓份额、持仓收益 / 收益率、当日收益 / 收益率；另外展示累计买入、累计卖出、净投入（买入 − 卖出）和「净投入 − 当前持仓金额」的成本差额
+- 成本用移动加权平均；卖出按确认净值折算份额并冲减成本
+- 确认净值规则：交易日 15:00 前算当日，15:00 后算下一交易日，非交易日顺延
+- 交易关闭不计入持仓；未计手续费（C 类一般为 0）
+- 支持手动补录、逐条删除、按基金清空
+- 「持有天数」按首次买入计算，支付宝「持仓时长」口径可能不同
+
+截图识别依赖（可选）：
+
+```bash
+pip install -r requirements-ocr.txt   # paddleocr + paddlepaddle，体积较大
+```
+
+未安装时导入接口返回 503 并提示安装，手动录入仍可用。
+
+数据存放：`data/portfolio.db`（与数据源无关）。
+
+| 接口 | 说明 |
+|---|---|
+| `GET /api/portfolio` | 各基金持仓汇总 |
+| `GET /api/portfolio/<code>` | 单基金持仓指标与交易流水 |
+| `POST /api/portfolio/import` | 上传截图，返回识别结果（multipart `file`） |
+| `POST /api/portfolio/transactions` | 批量写入交易 |
+| `DELETE /api/portfolio/transaction/<id>` | 删除单条交易 |
+| `DELETE /api/portfolio/<code>` | 清空某只基金的全部交易 |
+
+## 测试
+
+```bash
+python -m pytest -q
+```
+
+解析逻辑用三家真实响应快照（`tests/fixtures/`）做离线测试，不联网。

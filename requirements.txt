@@ -1,0 +1,5 @@
+requests>=2.31
+PyYAML>=6.0
+
+# 网页查看（python -m fund_fetcher web）需要
+Flask>=3.0
