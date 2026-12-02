@@ -211,8 +211,8 @@ python -m fund_fetcher static-export --out site
 手机/公网持仓使用 Supabase Auth + RLS，不再依赖本地 SQLite：
 
 1. 执行 `supabase/migrations/20261202000000_portfolio.sql`
-2. 在 Supabase Auth 中按需要开启或关闭公开注册
-3. 如果允许他人注册，登录页会自动显示「立即注册」入口；每个账号的持仓由 RLS 隔离
+2. 在 Supabase Auth 中关闭公开注册；账号由管理员在 Users 页面手动创建
+3. 每个账号的持仓由 RLS 隔离，登录页不提供自助注册入口
 4. 在 Auth → URL Configuration 中把 Site URL 设为 Pages 地址
 5. 在 GitHub 仓库 Secrets 中配置：
    - `SUPABASE_URL`
@@ -232,14 +232,28 @@ python scripts/migrate_portfolio_to_supabase.py --config config.yaml
 
 `service_role key` 只允许在本地迁移脚本或私有后端使用，不能放进前端。
 
+### SQLite 种子库
+
+首次在本地跑一次全量，然后导出可提交的市场数据种子库：
+
+```bash
+python -m fund_fetcher sync --all --mode full
+python scripts/export_seed_dbs.py --out seed
+```
+
+提交 `seed/eastmoney.db`、`seed/danjuan.db`、`seed/sina.db`。这些文件只包含公开基金数据，不包含 `portfolio.db`。Actions 恢复缓存后，如果某个市场数据库不存在，会自动从 `seed/` 复制，再执行增量同步，避免缓存丢失时从零全量。
+
 ### 自动更新
 
 `.github/workflows/update-data.yml` 每天按 UTC 运行一次：
 
 - 恢复 `data/*.db` 缓存
+- 缓存缺失时用 `seed/*.db` 作为基线
 - 执行增量同步
-- 导出静态站点
+- 重新导出完整静态 JSON/CSV
 - 部署到 GitHub Pages
+
+JSON 每次都是完整快照，不在文件末尾直接追加；增量合并发生在 SQLite 的 `nav` 表中。
 
 定时时间使用 UTC；默认 `0 22 * * *` 对应北京时间次日 06:00。首次使用时需要在仓库 Settings → Pages 中选择 “GitHub Actions” 作为部署源。
 

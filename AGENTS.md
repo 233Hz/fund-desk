@@ -41,6 +41,7 @@
 - Web tests use `create_app(cfg).test_client()`. For background sync assertions, follow the existing polling helper in `tests/test_web_admin.py`.
 - `fund_fetcher/ocr.py` imports Pillow at module load, so the web app and OCR parser tests need Pillow even when PaddleOCR is not installed.
 - The frontend is a single vanilla-JS app (`webapp/static/app.js`) with vendored ECharts and Supabase JS; there is no npm build or bundler.
-- Static mode is selected by `window.FUND_STATIC` (injected by `static_export.py`). It uses relative `api/*.json` paths and Supabase Auth for portfolio (login + optional signup); local Flask mode keeps `/api/*` and SQLite portfolio.
+- Static mode is selected by `window.FUND_STATIC` (injected by `static_export.py`). It uses relative `api/*.json` paths and Supabase Auth login for portfolio; users are created by an admin, and registration is not exposed. Local Flask mode keeps `/api/*` and SQLite portfolio.
 - `supabase/migrations/20261202000000_portfolio.sql` owns the production portfolio schema/RLS; it has been applied to the `apps-db` project. Never put `SUPABASE_SERVICE_ROLE_KEY` in frontend/static files; only `SUPABASE_URL` and `SUPABASE_ANON_KEY` are public.
 - `static-export` must not export `data/portfolio.db` or any personal holdings. CI builds the public site only; portfolio data lives in Supabase.
+- `seed/*.db` are committed market-data snapshots (no portfolio) and are the fallback when the Actions cache is cold. Refresh them locally with `python scripts/export_seed_dbs.py --out seed` after a full sync; do not add `portfolio.db` or WAL files to `seed/`.

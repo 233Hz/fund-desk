@@ -52,6 +52,14 @@ jobs:
           restore-keys: |
             fund-data-
 
+      - name: Seed market data on cache miss
+        run: |
+          for file in seed/*.db; do
+            [ -e "$file" ] || continue
+            target="data/$(basename "$file")"
+            [ -f "$target" ] || cp "$file" "$target"
+          done
+
       - name: Incremental sync
         run: python -m fund_fetcher sync --all --mode incremental
 

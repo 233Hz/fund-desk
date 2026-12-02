@@ -1248,59 +1248,40 @@
     if (!STATIC_MODE) renderImportPanel();
   }
 
-  function paintLogin(mode = 'login', message = '') {
-    const register = mode === 'register';
+  function paintLogin(message = '') {
     view().innerHTML = `
       <div class="page-head">
         <div>
           <h1 class="page-title">持仓</h1>
-          <p class="page-sub">${register ? '注册后即可管理自己的持仓' : '登录后查看和管理个人持仓'}</p>
+          <p class="page-sub">登录后查看和管理个人持仓</p>
         </div>
       </div>
       <div class="card panel" style="max-width:460px;margin:0 auto">
         <div class="panel-head">
-          <span class="panel-title">${register ? '邮箱注册' : '邮箱登录'}</span>
+          <span class="panel-title">邮箱登录</span>
           <span class="panel-sub">个人数据仅自己可见</span>
         </div>
         <div class="panel-body">
           <form id="login-form" class="form-row" style="flex-direction:column;align-items:stretch">
             <input id="login-email" class="input" type="email" autocomplete="username" placeholder="邮箱">
-            <input id="login-password" class="input" type="password" autocomplete="${register ? 'new-password' : 'current-password'}" placeholder="密码">
-            ${register ? '<input id="login-password-confirm" class="input" type="password" autocomplete="new-password" placeholder="确认密码">' : ''}
-            <button class="btn primary" type="submit">${register ? '注册' : '登录'}</button>
+            <input id="login-password" class="input" type="password" autocomplete="current-password" placeholder="密码">
+            <button class="btn primary" type="submit">登录</button>
             <div id="login-error" class="hint-line" style="color:var(--danger)">${esc(message)}</div>
-            <button type="button" class="link" id="auth-switch" style="align-self:center;background:none;border:0;cursor:pointer">
-              ${register ? '已有账号？去登录' : '没有账号？立即注册'}
-            </button>
+            <div class="hint-line">账号由管理员创建；忘记密码请联系管理员重置。</div>
           </form>
         </div>
       </div>`;
     const form = document.getElementById('login-form');
-    const switchButton = document.getElementById('auth-switch');
-    if (switchButton) {
-      switchButton.addEventListener('click', () => paintLogin(register ? 'login' : 'register'));
-    }
     if (!form) return;
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
       const email = (document.getElementById('login-email').value || '').trim();
       const password = document.getElementById('login-password').value || '';
-      const confirm = document.getElementById('login-password-confirm');
       const errorNode = document.getElementById('login-error');
       if (errorNode) errorNode.textContent = '';
       if (!email || !password) {
         if (errorNode) errorNode.textContent = '请输入邮箱和密码';
         return;
-      }
-      if (register) {
-        if (password.length < 6) {
-          if (errorNode) errorNode.textContent = '密码至少 6 位';
-          return;
-        }
-        if (confirm && confirm.value !== password) {
-          if (errorNode) errorNode.textContent = '两次输入的密码不一致';
-          return;
-        }
       }
       const button = form.querySelector('button[type="submit"]');
       if (button) button.disabled = true;
@@ -1308,26 +1289,10 @@
         if (!window.FundCloud || !window.FundCloud.isConfigured()) {
           throw new Error('当前站点未配置 Supabase');
         }
-        if (register) {
-          const data = await window.FundCloud.signUp(email, password);
-          if (data && data.session) {
-            await renderPortfolio('');
-          } else if (
-            data &&
-            data.user &&
-            Array.isArray(data.user.identities) &&
-            data.user.identities.length === 0
-          ) {
-            paintLogin('login', '该邮箱可能已经注册，请直接登录或重置密码。');
-          } else {
-            paintLogin('login', '注册成功，请先到邮箱确认，然后登录。');
-          }
-        } else {
-          await window.FundCloud.signIn(email, password);
-          await renderPortfolio('');
-        }
+        await window.FundCloud.signIn(email, password);
+        await renderPortfolio('');
       } catch (error) {
-        if (errorNode) errorNode.textContent = error.message || (register ? '注册失败' : '登录失败');
+        if (errorNode) errorNode.textContent = error.message || '登录失败';
       } finally {
         if (button) button.disabled = false;
       }

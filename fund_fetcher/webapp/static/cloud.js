@@ -49,18 +49,6 @@
     return data;
   }
 
-  async function signUp(email, password) {
-    ensureClient();
-    const base = new URL('.', global.location.href).href;
-    const { data, error } = await client.auth.signUp({
-      email,
-      password,
-      options: { emailRedirectTo: base },
-    });
-    if (error) throw error;
-    return data;
-  }
-
   async function signOut() {
     ensureClient();
     const { error } = await client.auth.signOut();
@@ -134,7 +122,6 @@
     isConfigured: () => configured,
     getSession,
     signIn,
-    signUp,
     signOut,
     onAuthChange,
     listTransactions,
