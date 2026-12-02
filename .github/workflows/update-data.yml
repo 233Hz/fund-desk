@@ -1,6 +1,9 @@
 name: Update fund data and deploy Pages
 
 on:
+  push:
+    branches:
+      - main
   schedule:
     # UTC 22:00 = 北京时间次日 06:00
     - cron: "0 22 * * *"
@@ -67,6 +70,9 @@ jobs:
 
       - name: Configure Pages
         uses: actions/configure-pages@v5
+        with:
+          # 首次运行自动启用 Pages（Source = GitHub Actions）
+          enablement: true
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
