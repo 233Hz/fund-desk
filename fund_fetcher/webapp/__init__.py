@@ -337,9 +337,7 @@ def create_app(cfg: AppConfig) -> Flask:
             }
         )
 
-    @app.get("/api/compare")
-    def api_compare() -> Any:
-        code = require_code(request.args.get("code"))
+    def compare_payload(code: str) -> dict[str, Any]:
         series: list[dict[str, Any]] = []
 
         for name in available_sources():
@@ -393,13 +391,19 @@ def create_app(cfg: AppConfig) -> Flask:
                     "max_diff_date": worst[1] if worst else None,
                 }
 
-        return jsonify(
-            {
-                "code": code,
-                "baseline": baseline["source"] if baseline else None,
-                "sources": series,
-            }
-        )
+        return {
+            "code": code,
+            "baseline": baseline["source"] if baseline else None,
+            "sources": series,
+        }
+
+    @app.get("/api/compare")
+    def api_compare() -> Any:
+        return jsonify(compare_payload(require_code(request.args.get("code"))))
+
+    @app.get("/api/compare/<code>")
+    def api_compare_code(code: str) -> Any:
+        return jsonify(compare_payload(require_code(code)))
 
     @app.get("/api/status")
     def api_status() -> Any:

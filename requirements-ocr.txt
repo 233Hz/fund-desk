@@ -3,3 +3,4 @@
 # 体积较大（数百 MB），只做手动录入时不必安装。
 paddleocr>=3.0
 paddlepaddle>=3.0
+Pillow>=10.0

@@ -136,7 +136,7 @@ python -m fund_fetcher web --host 0.0.0.0     # 局域网访问（无鉴权，�
   - 查看运行参数、各数据源文件大小与记录数
   - 按数据源或整只基金删除本地数据（同步进行中会拒绝删除）
 
-技术栈：Flask + 原生 JS + ECharts（已内置在 `static/vendor/echarts.min.js`，无需联网）。
+技术栈：Flask + 原生 JS + ECharts + Supabase JS（ECharts 与 Supabase JS 已内置在 `static/vendor/`，无需 CDN）。
 界面为支付宝风格浅色主题：桌面端左侧基金栏 + 右侧内容，移动端自动切换为顶部横向基金选择，390px 起可用。
 读接口直接查 `data/<source>.db`；写操作只有三个：改基金池、触发同步、删除数据。
 
@@ -164,6 +164,8 @@ python -m fund_fetcher web --host 0.0.0.0     # 局域网访问（无鉴权，�
 （`mode`：`nav` / `acc`，`range`：`1M` / `3M` / `6M` / `1Y` / `3Y` / `ALL`）。
 
 ## 持仓（支付宝截图导入）
+
+> GitHub Pages 静态版不支持服务端 OCR，手机端使用手动录入；截图识别仅在本地 Flask 中可用。
 
 在「持仓」页上传支付宝「基金 → 交易记录」长截图，自动识别买入 / 卖出并计算持仓：
 
@@ -194,9 +196,57 @@ pip install -r requirements-ocr.txt   # paddleocr + paddlepaddle，体积较大
 | `DELETE /api/portfolio/transaction/<id>` | 删除单条交易 |
 | `DELETE /api/portfolio/<code>` | 清空某只基金的全部交易 |
 
+## 部署到 GitHub Pages
+
+项目支持把公开基金数据导出成静态站点：
+
+```bash
+python -m fund_fetcher static-export --out site
+```
+
+生成 `site/api/*.json`、`site/api/*.csv` 和静态页面，可直接部署到 GitHub Pages。静态模式只保留只读功能和持仓手动录入，配置修改、同步触发、删除数据会被隐藏。
+
+### Supabase 持仓
+
+手机/公网持仓使用 Supabase Auth + RLS，不再依赖本地 SQLite：
+
+1. 执行 `supabase/migrations/20261202000000_portfolio.sql`
+2. 在 Supabase Auth 中按需要开启或关闭公开注册
+3. 如果允许他人注册，登录页会自动显示「立即注册」入口；每个账号的持仓由 RLS 隔离
+4. 在 Auth → URL Configuration 中把 Site URL 设为 Pages 地址
+5. 在 GitHub 仓库 Secrets 中配置：
+   - `SUPABASE_URL`
+   - `SUPABASE_ANON_KEY`
+6. Pages 构建时 `static-export` 会生成 `site/static/supabase-config.js`
+
+本地预览静态站时，也可以临时设置同名环境变量后再执行 `static-export`。`SUPABASE_ANON_KEY` 是公开密钥，真正的数据保护依赖 RLS。
+
+本地 Flask 仍可使用 `data/portfolio.db`。如需把旧数据迁移到 Supabase：
+
+```bash
+SUPABASE_URL=... \
+SUPABASE_SERVICE_ROLE_KEY=... \
+SUPABASE_USER_ID=... \
+python scripts/migrate_portfolio_to_supabase.py --config config.yaml
+```
+
+`service_role key` 只允许在本地迁移脚本或私有后端使用，不能放进前端。
+
+### 自动更新
+
+`.github/workflows/update-data.yml` 每天按 UTC 运行一次：
+
+- 恢复 `data/*.db` 缓存
+- 执行增量同步
+- 导出静态站点
+- 部署到 GitHub Pages
+
+定时时间使用 UTC；默认 `0 22 * * *` 对应北京时间次日 06:00。首次使用时需要在仓库 Settings → Pages 中选择 “GitHub Actions” 作为部署源。
+
 ## 测试
 
 ```bash
+pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 

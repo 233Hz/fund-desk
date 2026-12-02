@@ -95,6 +95,10 @@ def test_compare(client) -> None:
     payload = client.get("/api/compare?code=000001").get_json()
     assert payload["baseline"] == "eastmoney"
     assert [item["source"] for item in payload["sources"]] == ["eastmoney", "danjuan"]
+    # 静态导出的 compare/<code>.json 依赖这个路径形式
+    same = client.get("/api/compare/000001").get_json()
+    assert same["baseline"] == payload["baseline"]
+    assert same["sources"] == payload["sources"]
     danjuan = payload["sources"][1]
     assert danjuan["vs_baseline"]["compared"] == 2
     assert danjuan["vs_baseline"]["max_diff_pct"] == 0.0

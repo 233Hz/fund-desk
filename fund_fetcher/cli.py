@@ -285,6 +285,27 @@ def cmd_export(cfg: AppConfig, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_static_export(cfg: AppConfig, args: argparse.Namespace) -> int:
+    from .static_export import export_site
+
+    try:
+        stats = export_site(cfg, args.out, force=getattr(args, "force", False))
+    except Exception as exc:  # noqa: BLE001 - 导出失败需要给用户完整信息
+        print(f"静态导出失败：{exc}", file=sys.stderr)
+        return 1
+    print(
+        f"静态站点已生成：{stats['out']}（{stats['sources']} 个数据源，"
+        f"{stats['funds']} 只基金，{stats['files']} 个数据文件）"
+    )
+    if not stats["supabase_configured"]:
+        print(
+            "提示：未设置 SUPABASE_URL / SUPABASE_ANON_KEY，"
+            "静态站点的持仓登录功能不会启用。",
+            file=sys.stderr,
+        )
+    return 0
+
+
 def cmd_sources(cfg: AppConfig, args: argparse.Namespace) -> int:
     from .sources import REGISTRY
 
@@ -369,6 +390,17 @@ def build_parser() -> argparse.ArgumentParser:
     export_parser.add_argument("--format", choices=["csv", "json"], default="csv")
     export_parser.add_argument("--out", help="输出文件路径（默认写入 data/exports/）")
     export_parser.set_defaults(func=cmd_export)
+
+    static_parser = sub.add_parser(
+        "static-export", help="导出可部署到 GitHub Pages 的静态站点"
+    )
+    static_parser.add_argument(
+        "--out", default="site", help="输出目录（默认 ./site）"
+    )
+    static_parser.add_argument(
+        "--force", action="store_true", help="允许覆盖非静态导出目录"
+    )
+    static_parser.set_defaults(func=cmd_static_export)
 
     sources_parser = sub.add_parser("sources", help="列出可用数据源")
     sources_parser.set_defaults(func=cmd_sources)

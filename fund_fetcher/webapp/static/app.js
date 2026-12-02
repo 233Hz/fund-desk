@@ -4,19 +4,35 @@
 (() => {
   'use strict';
 
+  const STATIC_MODE = Boolean(window.FUND_STATIC);
+  const API_ROOT = STATIC_MODE ? 'api' : '/api';
+  const staticUrl = (path) => `${API_ROOT}/${path}`;
   const API = {
-    overview: '/api/overview',
-    fund: (s, c) => `/api/fund/${encodeURIComponent(s)}/${encodeURIComponent(c)}`,
-    nav: (s, c) => `/api/nav/${encodeURIComponent(s)}/${encodeURIComponent(c)}`,
-    compare: (c) => `/api/compare?code=${encodeURIComponent(c)}`,
-    status: '/api/status',
-    exportCsv: (s, c) => `/api/export/${encodeURIComponent(s)}/${encodeURIComponent(c)}.csv`,
+    overview: STATIC_MODE ? staticUrl('overview.json') : '/api/overview',
+    manifest: staticUrl('manifest.json'),
+    fund: (s, c) =>
+      STATIC_MODE
+        ? staticUrl(`fund/${encodeURIComponent(s)}/${encodeURIComponent(c)}.json`)
+        : `/api/fund/${encodeURIComponent(s)}/${encodeURIComponent(c)}`,
+    nav: (s, c) =>
+      STATIC_MODE
+        ? staticUrl(`nav/${encodeURIComponent(s)}/${encodeURIComponent(c)}.json`)
+        : `/api/nav/${encodeURIComponent(s)}/${encodeURIComponent(c)}`,
+    compare: (c) =>
+      STATIC_MODE
+        ? staticUrl(`compare/${encodeURIComponent(c)}.json`)
+        : `/api/compare?code=${encodeURIComponent(c)}`,
+    status: STATIC_MODE ? staticUrl('status.json') : '/api/status',
+    exportCsv: (s, c) =>
+      STATIC_MODE
+        ? staticUrl(`export/${encodeURIComponent(s)}/${encodeURIComponent(c)}.csv`)
+        : `/api/export/${encodeURIComponent(s)}/${encodeURIComponent(c)}.csv`,
     config: '/api/config',
     configFunds: '/api/config/funds',
     sync: '/api/sync',
-    jobCurrent: '/api/jobs/current',
+    jobCurrent: STATIC_MODE ? staticUrl('jobs/current.json') : '/api/jobs/current',
     jobCancel: '/api/jobs/cancel',
-    settings: '/api/settings',
+    settings: STATIC_MODE ? staticUrl('settings.json') : '/api/settings',
     portfolio: '/api/portfolio',
     portfolioDetail: (c) => `/api/portfolio/${encodeURIComponent(c)}`,
     portfolioImport: '/api/portfolio/import',
@@ -54,6 +70,9 @@
     portfolioDetail: null,
     importResult: null,
     importBusy: false,
+    manifest: null,
+    navCache: new Map(),
+    authEmail: '',
   };
 
   const $ = (sel, root = document) => root.querySelector(sel);
@@ -208,6 +227,22 @@
   /* ------------------------------------------------------------ boot */
   async function boot() {
     bindEvents();
+    if (STATIC_MODE) {
+      const configTab = document.querySelector('.tabs a[data-tab="config"]');
+      if (configTab) configTab.hidden = true;
+      if (window.FundCloud && window.FundCloud.isConfigured()) {
+        try {
+          const session = await window.FundCloud.getSession();
+          state.authEmail = (session && session.user && session.user.email) || '';
+        } catch (_) {
+          /* 没有会话不阻塞公开数据加载 */
+        }
+        window.FundCloud.onAuthChange((_event, session) => {
+          state.authEmail = (session && session.user && session.user.email) || '';
+          if (currentRoute().name === 'portfolio') route();
+        });
+      }
+    }
     try {
       const settings = await api(API.settings);
       if (settings && settings.active_source) state.activeSource = settings.active_source;
@@ -398,6 +433,10 @@
     } else if (route.name === 'status') {
       renderStatus();
     } else if (route.name === 'config') {
+      if (STATIC_MODE) {
+        location.hash = '#/overview';
+        return;
+      }
       renderConfig();
     } else {
       renderOverview();
@@ -413,11 +452,11 @@
 
     if (!overview || !source) {
       root.innerHTML = `
-        <div class="page-head"><div><h1 class="page-title">概览</h1><p class="page-sub">还没有选择数据源</p></div></div>
+        <div class="page-head"><div><h1 class="page-title">概览</h1><p class="page-sub">${STATIC_MODE ? '还没有可展示的静态数据' : '还没有选择数据源'}</p></div></div>
         <div class="card"><div class="empty">
-          <h3>先去配置页选一个数据源</h3>
-          <p>数据源在「配置」页统一管理，首页只展示选中的那一个。</p>
-          <a class="btn primary" href="#/config">打开配置</a>
+          <h3>${STATIC_MODE ? '等待第一次同步' : '先去配置页选一个数据源'}</h3>
+          <p>${STATIC_MODE ? 'GitHub Actions 完成同步并部署后，这里会出现基金数据。' : '数据源在「配置」页统一管理，首页只展示选中的那一个。'}</p>
+          ${STATIC_MODE ? '' : '<a class="btn primary" href="#/config">打开配置</a>'}
         </div></div>`;
       return;
     }
@@ -426,12 +465,12 @@
       root.innerHTML = `
         <div class="page-head">
           <div><h1 class="page-title">概览</h1><p class="page-sub">当前数据源：${esc(source.label)}</p></div>
-          <a class="btn" href="#/config">切换数据源</a>
+          ${STATIC_MODE ? '' : '<a class="btn" href="#/config">切换数据源</a>'}
         </div>
         <div class="card"><div class="empty">
           <h3>${esc(source.label)} 还没有数据</h3>
-          <p>可以在「配置」页一键同步，或运行命令：</p>
-          <code>python -m fund_fetcher sync --all</code>
+          <p>${STATIC_MODE ? '等待 GitHub Actions 完成同步并重新部署。' : '可以在「配置」页一键同步，或运行命令：'}</p>
+          ${STATIC_MODE ? '' : '<code>python -m fund_fetcher sync --all</code>'}
         </div></div>`;
       return;
     }
@@ -473,9 +512,9 @@
       <div class="page-head">
         <div>
           <h1 class="page-title">概览</h1>
-          <p class="page-sub">当前数据源：${esc(source.label)} · 数据目录 ${esc(overview.data_dir)}</p>
+          <p class="page-sub">当前数据源：${esc(source.label)}${STATIC_MODE ? ' · 静态数据' : ` · 数据目录 ${esc(overview.data_dir)}`}</p>
         </div>
-        <a class="btn" href="#/config">切换数据源</a>
+        ${STATIC_MODE ? '' : '<a class="btn" href="#/config">切换数据源</a>'}
       </div>
       <div class="stat-grid">${cards
         .map(
@@ -582,7 +621,7 @@
           <p class="page-sub">${esc(label)} · ${esc(detail.code)}</p>
         </div>
         <div class="form-row">
-          <button class="btn danger" data-action="delete-source" data-source="${esc(source)}" data-code="${esc(detail.code)}">删除本源数据</button>
+          ${STATIC_MODE ? '' : `<button class="btn danger" data-action="delete-source" data-source="${esc(source)}" data-code="${esc(detail.code)}">删除本源数据</button>`}
           <a class="btn" href="#/compare/${esc(detail.code)}">与其他数据源对比</a>
         </div>
       </div>
@@ -1140,6 +1179,7 @@
 
   /* -------------------------------------------------------- portfolio */
   async function renderPortfolio(code) {
+    if (STATIC_MODE) return renderStaticPortfolio(code);
     let list;
     try {
       list = await api(API.portfolio);
@@ -1151,35 +1191,7 @@
     const root = view();
 
     if (!list.items.length) {
-      root.innerHTML = `
-        <div class="page-head">
-          <div>
-            <h1 class="page-title">持仓</h1>
-            <p class="page-sub">导入支付宝交易截图，自动计算持仓成本与收益</p>
-          </div>
-          <button class="btn primary" id="portfolio-import">导入支付宝截图</button>
-        </div>
-        <div id="import-slot"></div>
-        <div class="card"><div class="empty">
-          <h3>还没有交易记录</h3>
-          <p>在支付宝「基金 → 交易记录」页截长图上传，识别买入/卖出后自动计算；也可以先在下方手动添加一笔。</p>
-          <input type="file" id="import-file" accept="image/*" hidden>
-          <button class="btn primary" id="portfolio-import-2">选择截图</button>
-        </div></div>
-        <div class="card panel">
-          <div class="panel-head"><span class="panel-title">手动添加交易</span><span class="panel-sub">识别不全时可以手工补录</span></div>
-          <div class="panel-body">
-            <form class="form-row" id="tx-form">
-              <select id="tx-type" class="select"><option value="buy">买入</option><option value="sell">卖出</option></select>
-              <input id="tx-amount" class="input" type="number" min="0" step="0.01" placeholder="金额（元）">
-              <input id="tx-time" class="input" type="datetime-local">
-              <button class="btn" type="submit">添加</button>
-            </form>
-            <div class="hint-line">需要先确定是哪只基金：请在「概览」进入基金详情复制代码，或导入截图后选择代码。</div>
-          </div>
-        </div>`;
-      bindPortfolioEvents();
-      renderImportPanel();
+      paintEmptyPortfolio();
       return;
     }
 
@@ -1196,6 +1208,257 @@
     paintPortfolio(detail, list);
   }
 
+  function paintEmptyPortfolio() {
+    const importHead = STATIC_MODE
+      ? ''
+      : '<button class="btn primary" id="portfolio-import">导入支付宝截图</button>';
+    const importPanel = STATIC_MODE
+      ? ''
+      : `<div id="import-slot"></div>
+        <div class="card"><div class="empty">
+          <h3>还没有交易记录</h3>
+          <p>在支付宝「基金 → 交易记录」页截长图上传，识别买入/卖出后自动计算；也可以先在下方手动添加一笔。</p>
+          <input type="file" id="import-file" accept="image/*" hidden>
+          <button class="btn primary" id="portfolio-import-2">选择截图</button>
+        </div></div>`;
+    view().innerHTML = `
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">持仓</h1>
+          <p class="page-sub">${STATIC_MODE ? '手动录入买入 / 卖出，自动计算持仓成本与收益' : '导入支付宝交易截图，自动计算持仓成本与收益'}</p>
+        </div>
+        ${importHead ? `<div class="form-row">${importHead}</div>` : ''}
+      </div>
+      ${importPanel}
+      ${STATIC_MODE && state.authEmail ? `<div class="hint-line" style="margin-bottom:12px">已登录：${esc(state.authEmail)} <button class="link" data-action="logout" style="margin-left:8px">退出登录</button></div>` : ''}
+      <div class="card panel">
+        <div class="panel-head"><span class="panel-title">手动添加交易</span><span class="panel-sub">${STATIC_MODE ? '输入基金代码和交易信息' : '识别不全时可以手工补录'}</span></div>
+        <div class="panel-body">
+          <form class="form-row" id="tx-form">
+            <input id="tx-code" class="input" maxlength="6" inputmode="numeric" placeholder="基金代码">
+            <select id="tx-type" class="select"><option value="buy">买入</option><option value="sell">卖出</option></select>
+            <input id="tx-amount" class="input" type="number" min="0" step="0.01" placeholder="金额（元）">
+            <input id="tx-time" class="input" type="datetime-local">
+            <button class="btn primary" type="submit">添加</button>
+          </form>
+          <div class="hint-line">需要先确定是哪只基金：输入 6 位基金代码；代码需要已同步净值，否则只能保存交易、无法计算持仓。</div>
+        </div>
+      </div>`;
+    bindPortfolioEvents();
+    if (!STATIC_MODE) renderImportPanel();
+  }
+
+  function paintLogin(mode = 'login', message = '') {
+    const register = mode === 'register';
+    view().innerHTML = `
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">持仓</h1>
+          <p class="page-sub">${register ? '注册后即可管理自己的持仓' : '登录后查看和管理个人持仓'}</p>
+        </div>
+      </div>
+      <div class="card panel" style="max-width:460px;margin:0 auto">
+        <div class="panel-head">
+          <span class="panel-title">${register ? '邮箱注册' : '邮箱登录'}</span>
+          <span class="panel-sub">个人数据仅自己可见</span>
+        </div>
+        <div class="panel-body">
+          <form id="login-form" class="form-row" style="flex-direction:column;align-items:stretch">
+            <input id="login-email" class="input" type="email" autocomplete="username" placeholder="邮箱">
+            <input id="login-password" class="input" type="password" autocomplete="${register ? 'new-password' : 'current-password'}" placeholder="密码">
+            ${register ? '<input id="login-password-confirm" class="input" type="password" autocomplete="new-password" placeholder="确认密码">' : ''}
+            <button class="btn primary" type="submit">${register ? '注册' : '登录'}</button>
+            <div id="login-error" class="hint-line" style="color:var(--danger)">${esc(message)}</div>
+            <button type="button" class="link" id="auth-switch" style="align-self:center;background:none;border:0;cursor:pointer">
+              ${register ? '已有账号？去登录' : '没有账号？立即注册'}
+            </button>
+          </form>
+        </div>
+      </div>`;
+    const form = document.getElementById('login-form');
+    const switchButton = document.getElementById('auth-switch');
+    if (switchButton) {
+      switchButton.addEventListener('click', () => paintLogin(register ? 'login' : 'register'));
+    }
+    if (!form) return;
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const email = (document.getElementById('login-email').value || '').trim();
+      const password = document.getElementById('login-password').value || '';
+      const confirm = document.getElementById('login-password-confirm');
+      const errorNode = document.getElementById('login-error');
+      if (errorNode) errorNode.textContent = '';
+      if (!email || !password) {
+        if (errorNode) errorNode.textContent = '请输入邮箱和密码';
+        return;
+      }
+      if (register) {
+        if (password.length < 6) {
+          if (errorNode) errorNode.textContent = '密码至少 6 位';
+          return;
+        }
+        if (confirm && confirm.value !== password) {
+          if (errorNode) errorNode.textContent = '两次输入的密码不一致';
+          return;
+        }
+      }
+      const button = form.querySelector('button[type="submit"]');
+      if (button) button.disabled = true;
+      try {
+        if (!window.FundCloud || !window.FundCloud.isConfigured()) {
+          throw new Error('当前站点未配置 Supabase');
+        }
+        if (register) {
+          const data = await window.FundCloud.signUp(email, password);
+          if (data && data.session) {
+            await renderPortfolio('');
+          } else if (
+            data &&
+            data.user &&
+            Array.isArray(data.user.identities) &&
+            data.user.identities.length === 0
+          ) {
+            paintLogin('login', '该邮箱可能已经注册，请直接登录或重置密码。');
+          } else {
+            paintLogin('login', '注册成功，请先到邮箱确认，然后登录。');
+          }
+        } else {
+          await window.FundCloud.signIn(email, password);
+          await renderPortfolio('');
+        }
+      } catch (error) {
+        if (errorNode) errorNode.textContent = error.message || (register ? '注册失败' : '登录失败');
+      } finally {
+        if (button) button.disabled = false;
+      }
+    });
+  }
+
+  async function loadManifest() {
+    if (state.manifest) return state.manifest;
+    state.manifest = await api(API.manifest);
+    return state.manifest;
+  }
+
+  async function loadStaticNav(code, manifest) {
+    const item = (manifest.funds || []).find((fund) => fund.code === code);
+    if (!item || !item.source) {
+      return { source: null, name: null, series: [] };
+    }
+    const key = `${item.source}:${code}`;
+    if (!state.navCache.has(key)) {
+      state.navCache.set(key, api(API.nav(item.source, code)));
+    }
+    const payload = await state.navCache.get(key);
+    return {
+      source: item.source,
+      name: item.name,
+      series: (payload.rows || [])
+        .filter((row) => row[1] !== null && row[1] !== undefined)
+        .map((row) => [row[0], Number(row[1])]),
+    };
+  }
+
+  async function renderStaticPortfolio(code) {
+    if (!window.FundCloud || !window.FundCloud.isConfigured()) {
+      view().innerHTML = `
+        <div class="page-head"><div><h1 class="page-title">持仓</h1></div></div>
+        <div class="card"><div class="empty">
+          <h3>持仓功能尚未配置</h3>
+          <p>GitHub Pages 构建时未提供 SUPABASE_URL / SUPABASE_ANON_KEY。</p>
+        </div></div>`;
+      return;
+    }
+
+    let session;
+    try {
+      session = await window.FundCloud.getSession();
+    } catch (error) {
+      view().innerHTML = errorBox(error);
+      return;
+    }
+    if (!session) {
+      paintLogin();
+      return;
+    }
+    state.authEmail = (session.user && session.user.email) || '';
+
+    try {
+      const transactions = await window.FundCloud.listTransactions();
+      const groups = new Map();
+      for (const tx of transactions) {
+        if (!groups.has(tx.code)) groups.set(tx.code, []);
+        groups.get(tx.code).push(tx);
+      }
+      const manifest = await loadManifest();
+      const items = [];
+      for (const [fundCode, rows] of groups) {
+        const navInfo = await loadStaticNav(fundCode, manifest);
+        const holdings = window.FundCalc.computeHoldings(rows, navInfo.series);
+        const summary = { ...holdings };
+        delete summary.detail;
+        items.push({
+          code: fundCode,
+          name: navInfo.name,
+          source: navInfo.source,
+          transactions: rows.length,
+          holdings: summary,
+        });
+      }
+      items.sort(
+        (left, right) =>
+          (right.holdings.market_value || 0) - (left.holdings.market_value || 0)
+      );
+      const list = { items };
+      state.portfolio = list;
+      if (!items.length) {
+        paintEmptyPortfolio();
+        return;
+      }
+
+      const requested =
+        code && groups.has(code)
+          ? code
+          : state.portfolioCode && groups.has(state.portfolioCode)
+            ? state.portfolioCode
+            : items[0].code;
+      const selected = requested;
+      state.portfolioCode = selected;
+      const rows = groups.get(selected);
+      const navInfo = await loadStaticNav(selected, manifest);
+      const holdings = window.FundCalc.computeHoldings(rows, navInfo.series);
+      const byId = new Map(
+        (holdings.detail || [])
+          .filter((row) => row.id !== null && row.id !== undefined)
+          .map((row) => [String(row.id), row])
+      );
+      const detailHoldings = { ...holdings };
+      delete detailHoldings.detail;
+      const enriched = rows.map((tx) => {
+        const extra = byId.get(String(tx.id)) || {};
+        return {
+          ...tx,
+          trade_time: window.FundCalc.formatTradeTime(tx.trade_time),
+          nav_date: extra.nav_date,
+          nav: extra.nav,
+          shares: extra.shares,
+        };
+      });
+      paintPortfolio(
+        {
+          code: selected,
+          name: navInfo.name,
+          source: navInfo.source,
+          holdings: detailHoldings,
+          transactions: enriched,
+        },
+        list
+      );
+    } catch (error) {
+      view().innerHTML = errorBox(error);
+    }
+  }
+
   function paintPortfolio(detail, list) {
     const holdings = detail.holdings;
     const sourceMeta =
@@ -1204,9 +1467,12 @@
         : null;
     const sourceLabel = sourceMeta ? sourceMeta.label : detail.source || '—';
     const noNav = !holdings.latest_nav;
-    const nowLocal = new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
-      .toISOString()
-      .slice(0, 16);
+    const showImport = !STATIC_MODE;
+    const nowLocal = window.FundCalc
+      ? window.FundCalc.formatTradeTime(new Date()).slice(0, 16).replace(' ', 'T')
+      : new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
+        .toISOString()
+        .slice(0, 16);
 
     const chips = list.items
       .map(
@@ -1237,13 +1503,15 @@
           <h1 class="page-title">持仓</h1>
           <p class="page-sub">净值来源 ${esc(sourceLabel)} · 最新 ${esc(holdings.latest_date || '—')}</p>
         </div>
-        <a class="link" href="#/config" style="font-size:13px;color:var(--accent)">切换数据源</a>
+        ${STATIC_MODE
+          ? `<div class="form-row"><span class="muted-inline">${esc(state.authEmail || '已登录')}</span><button class="btn" data-action="logout">退出登录</button></div>`
+          : `<a class="link" href="#/config" style="font-size:13px;color:var(--accent)">切换数据源</a>`}
       </div>
 
       ${list.items.length > 1 ? `<div class="source-chips" style="margin-bottom:14px">${chips}</div>` : ''}
-      <div id="import-slot"></div>
+      ${showImport ? '<div id="import-slot"></div>' : ''}
 
-      ${noNav ? `<div class="error-box" style="margin-bottom:14px">该基金还没有净值数据，暂时无法计算持仓。请先在「配置」页同步 ${esc(detail.code)}。</div>` : ''}
+      ${noNav ? `<div class="error-box" style="margin-bottom:14px">该基金还没有净值数据，暂时无法计算持仓。${STATIC_MODE ? '请先把代码加入基金池并等待同步。' : '请先在「配置」页同步。'}</div>` : ''}
 
       <div class="card asset-card">
         <div class="asset-head">
@@ -1251,7 +1519,7 @@
             <h2>${esc(displayName(detail.name))}</h2>
             <div class="asset-sub"><span>${esc(detail.code)}</span><span>·</span><span>${esc(sourceLabel)}</span></div>
           </div>
-          <a class="link" href="#/fund/${esc(detail.source)}/${esc(detail.code)}">详情</a>
+          ${detail.source ? `<a class="link" href="#/fund/${esc(detail.source)}/${esc(detail.code)}">详情</a>` : ''}
         </div>
 
         <div class="asset-amount">
@@ -1293,10 +1561,10 @@
         </div>
 
         <div class="asset-actions">
-          <button class="btn primary" id="portfolio-import">导入支付宝截图</button>
+          ${showImport ? '<button class="btn primary" id="portfolio-import">导入支付宝截图</button>' : ''}
           <button class="btn" data-action="portfolio-manual">手动添加</button>
           <button class="btn danger" data-action="portfolio-clear">清空该基金</button>
-          <input type="file" id="import-file" accept="image/*" hidden>
+          ${showImport ? '<input type="file" id="import-file" accept="image/*" hidden>' : ''}
         </div>
       </div>
 
@@ -1314,7 +1582,7 @@
       </div>
 
       <div class="card panel" id="manual-card">
-        <div class="panel-head"><span class="panel-title">手动添加交易</span><span class="panel-sub">识别遗漏时可以补录</span></div>
+        <div class="panel-head"><span class="panel-title">手动添加交易</span><span class="panel-sub">${STATIC_MODE ? '为当前基金补录交易' : '识别遗漏时可以补录'}</span></div>
         <div class="panel-body">
           <form class="form-row" id="tx-form">
             <select id="tx-type" class="select"><option value="buy">买入</option><option value="sell">卖出</option></select>
@@ -1326,7 +1594,7 @@
       </div>`;
 
     bindPortfolioEvents();
-    renderImportPanel();
+    if (showImport) renderImportPanel();
   }
 
   function renderImportPanel() {
@@ -1480,9 +1748,10 @@
 
   async function addManualTransaction(event) {
     event.preventDefault();
-    const code = state.portfolioCode;
-    if (!code) {
-      toast('请先导入截图或选择基金', 'error');
+    const codeInput = document.getElementById('tx-code');
+    const code = (state.portfolioCode || (codeInput && codeInput.value) || '').trim();
+    if (!/^\d{6}$/.test(code)) {
+      toast('请输入 6 位基金代码', 'error');
       return;
     }
     const type = document.getElementById('tx-type').value;
@@ -1497,16 +1766,24 @@
       return;
     }
     try {
-      const result = await request(API.portfolioTransactions, {
-        method: 'POST',
-        body: JSON.stringify({
-          code,
-          transactions: [
-            { type, amount, trade_time: tradeTime, status: 'ok', source: 'manual' },
-          ],
-        }),
-      });
+      let result;
+      if (STATIC_MODE) {
+        result = await window.FundCloud.addTransactions(code, [
+          { type, amount, trade_time: tradeTime, status: 'ok', source: 'manual' },
+        ]);
+      } else {
+        result = await request(API.portfolioTransactions, {
+          method: 'POST',
+          body: JSON.stringify({
+            code,
+            transactions: [
+              { type, amount, trade_time: tradeTime, status: 'ok', source: 'manual' },
+            ],
+          }),
+        });
+      }
       toast(result.saved ? '已添加交易' : '该交易已存在', result.saved ? 'success' : 'info');
+      state.portfolioCode = code;
       await renderPortfolio(code);
     } catch (error) {
       toast(error.message, 'error');
@@ -1516,7 +1793,8 @@
   async function deletePortfolioTransaction(id) {
     if (!window.confirm('确定删除这条交易记录？')) return;
     try {
-      await request(API.portfolioTx(id), { method: 'DELETE' });
+      if (STATIC_MODE) await window.FundCloud.deleteTransaction(id);
+      else await request(API.portfolioTx(id), { method: 'DELETE' });
       toast('已删除', 'success');
       await renderPortfolio(state.portfolioCode);
     } catch (error) {
@@ -1529,7 +1807,8 @@
     if (!code) return;
     if (!window.confirm(`确定清空 ${code} 的全部交易记录？`)) return;
     try {
-      await request(API.portfolioClear(code), { method: 'DELETE' });
+      if (STATIC_MODE) await window.FundCloud.deleteCode(code);
+      else await request(API.portfolioClear(code), { method: 'DELETE' });
       state.portfolioCode = '';
       toast('已清空', 'success');
       await renderPortfolio('');
@@ -2063,6 +2342,17 @@
     if (action === 'portfolio-manual') {
       const card = document.getElementById('manual-card');
       if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return true;
+    }
+    if (action === 'logout') {
+      if (!window.FundCloud) return true;
+      window.FundCloud.signOut()
+        .then(() => {
+          state.authEmail = '';
+          state.portfolioCode = '';
+          return renderPortfolio('');
+        })
+        .catch((error) => toast(error.message, 'error'));
       return true;
     }
     return false;
