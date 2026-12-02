@@ -1,5 +1,6 @@
 /* =========================================================
    基金数据台 — 前端逻辑（原生 JS + ECharts）
+   首页持仓 dashboard / 基金详情 / 设置弹窗
    ========================================================= */
 (() => {
   'use strict';
@@ -45,19 +46,27 @@
 
   const RANGE_DAYS = { '1M': 31, '3M': 92, '6M': 183, '1Y': 366, '3Y': 1096, ALL: null };
   const RANGE_LABELS = { '1M': '近1月', '3M': '近3月', '6M': '近6月', '1Y': '近1年', '3Y': '近3年', ALL: '成立来' };
-  const SOURCE_COLOR = { eastmoney: '#f5a623', danjuan: '#1677ff', sina: '#722ed1' };
-  const SERIES_COLOR = { nav: '#1677ff', acc: '#1677ff', ret: '#1677ff' };
+  const HOME_RANGES = ['3M', '6M', '1Y', 'ALL'];
+  const SOURCE_COLOR = { eastmoney: '#d9730d', danjuan: '#2eaadc', sina: '#a083ff' };
   const STATUS_CLASS = { '正常': 'ok', '待更新': '待更新', '失败': '失败', '未同步': '未同步', '无数据': '无数据' };
   const PAGE_SIZE = 50;
+  const ALLOC_COLORS = ['#2eaadc', '#0f7b6c', '#dfab01', '#a083ff', '#eb5757', '#2383e2', '#d9730d', '#9b9a97'];
+  const REDUCED_MOTION = Boolean(
+    window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+  const CHART_ANIMATION = REDUCED_MOTION ? 0 : 240;
 
   const state = {
     overview: null,
     activeSource: '',
-    query: '',
     chart: null,
+    charts: [],
+    modalCharts: [],
     fund: null,
+    fundHolding: null,
     fundCache: new Map(),
     range: '1Y',
+    homeRange: '1Y',
     mode: 'nav',
     page: 1,
     config: null,
@@ -67,16 +76,25 @@
     jobPoll: null,
     portfolio: null,
     portfolioCode: '',
-    portfolioDetail: null,
     importResult: null,
     importBusy: false,
     manifest: null,
     navCache: new Map(),
     authEmail: '',
+    homeFilter: 'all',
+    homeQuery: '',
+    homeSort: 'holding',
+    homeFunds: [],
+    homeTotals: null,
+    homeTrend: null,
+    settingsOpen: false,
+    settingsTab: 'pool',
+    settingsCompareCode: '',
   };
 
   const $ = (sel, root = document) => root.querySelector(sel);
   const view = () => document.getElementById('view');
+  let lastFocusedElement = null;
 
   /* ------------------------------------------------------------ utils */
   const ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -139,13 +157,19 @@
     return parsed > 0 ? 'up' : 'down';
   }
 
+  function round2(value) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? Number(parsed.toFixed(2)) : 0;
+  }
+
   function shortTime(value) {
     if (!value) return '—';
     return String(value).replace('T', ' ').slice(0, 16);
   }
 
   function hexA(hex, alpha) {
-    const value = hex.replace('#', '');
+    const value = String(hex || '').replace('#', '');
+    if (value.length !== 6) return `rgba(45, 212, 191, ${alpha})`;
     const r = parseInt(value.slice(0, 2), 16);
     const g = parseInt(value.slice(2, 4), 16);
     const b = parseInt(value.slice(4, 6), 16);
@@ -166,12 +190,20 @@
     return rows.filter((row) => row[0] >= start);
   }
 
-  // 稀疏显示完整日期，避免长区间把"2026-01"重复标成同一个月份
+  function slicePoints(points, range) {
+    if (!points.length) return [];
+    const days = RANGE_DAYS[range];
+    if (!days) return points;
+    const start = dayOffset(points[points.length - 1].date, -days);
+    return points.filter((point) => point.date >= start);
+  }
+
   function axisLabelConfig(dates) {
+    const target = window.innerWidth < 640 ? 4 : window.innerWidth < 1100 ? 6 : 8;
     return {
-      color: '#86909c',
+      color: chartTokens().muted,
       fontSize: 10,
-      interval: Math.max(0, Math.ceil(dates.length / 8) - 1),
+      interval: Math.max(0, Math.ceil(dates.length / target) - 1),
       formatter: (value) => String(value),
     };
   }
@@ -182,6 +214,27 @@
 
   function sourcePill(source, label) {
     return `<span class="pill source-${esc(source)}">${esc(label)}</span>`;
+  }
+
+  function chartTokens() {
+    const css = getComputedStyle(document.documentElement);
+    const read = (name, fallback) => {
+      const value = css.getPropertyValue(name);
+      return value && value.trim() ? value.trim() : fallback;
+    };
+    return {
+      text: read('--text', '#37352f'),
+      muted: read('--muted', '#787774'),
+      dim: read('--dim', '#9b9a97'),
+      line: read('--line', '#e9e7e4'),
+      lineStrong: read('--line-strong', '#e9e7e4'),
+      panel: read('--panel', '#ffffff'),
+      panel2: read('--panel-2', '#f7f6f3'),
+      tooltipBg: read('--tooltip-bg', '#ffffff'),
+      accent: read('--accent', '#2eaadc'),
+      up: read('--up', '#eb5757'),
+      down: read('--down', '#0f7b6c'),
+    };
   }
 
   async function request(url, options = {}) {
@@ -213,11 +266,45 @@
     setTimeout(() => node.remove(), 3200);
   }
 
-  function disposeChart() {
-    if (state.chart) {
-      state.chart.dispose();
-      state.chart = null;
+  function registerChart(chart, scope = 'page') {
+    if (scope === 'modal') state.modalCharts.push(chart);
+    else state.charts.push(chart);
+    state.chart = chart;
+    return chart;
+  }
+
+  function initChart(container, scope = 'page') {
+    if (container) {
+      const existing = echarts.getInstanceByDom(container);
+      if (existing) {
+        for (const list of [state.charts, state.modalCharts]) {
+          const index = list.indexOf(existing);
+          if (index >= 0) list.splice(index, 1);
+        }
+        existing.dispose();
+      }
     }
+    return registerChart(echarts.init(container, null, { renderer: 'canvas' }), scope);
+  }
+
+  function disposeList(list) {
+    for (const chart of list) {
+      try {
+        chart.dispose();
+      } catch (_) {
+        /* 已销毁 */
+      }
+    }
+    list.length = 0;
+  }
+
+  function disposeChart() {
+    disposeList(state.charts);
+    state.chart = null;
+  }
+
+  function disposeModalCharts() {
+    disposeList(state.modalCharts);
   }
 
   function errorBox(error) {
@@ -228,8 +315,6 @@
   async function boot() {
     bindEvents();
     if (STATIC_MODE) {
-      const configTab = document.querySelector('.tabs a[data-tab="config"]');
-      if (configTab) configTab.hidden = true;
       if (window.FundCloud && window.FundCloud.isConfigured()) {
         try {
           const session = await window.FundCloud.getSession();
@@ -239,7 +324,10 @@
         }
         window.FundCloud.onAuthChange((_event, session) => {
           state.authEmail = (session && session.user && session.user.email) || '';
-          if (currentRoute().name === 'portfolio') route();
+          state.portfolio = null;
+          renderHeader();
+          if (currentRoute().name === 'fund') route();
+          else if (currentRoute().name === 'portfolio') route();
         });
       }
     }
@@ -257,12 +345,12 @@
       if (job) {
         state.job = job;
         renderJobBadge(job);
-        renderJobPanel(job);
         if (job.status === 'running') startJobPolling();
       }
     } catch (_) {
       /* 后台任务状态不可用时不影响页面 */
     }
+    renderHeader();
   }
 
   async function refreshOverview(spin = false) {
@@ -271,18 +359,16 @@
     try {
       state.overview = await api(API.overview);
       state.fundCache.clear();
-      renderSidebar();
-      renderTopMeta();
+      renderHeader();
     } catch (error) {
-      const hint = document.getElementById('sync-hint');
-      if (hint) hint.textContent = '加载失败';
+      toast(`数据加载失败：${error.message}`, 'error');
       console.error(error);
     } finally {
       if (spin && button) setTimeout(() => button.classList.remove('spinning'), 400);
     }
   }
 
-  /* --------------------------------------------------------- sidebar */
+  /* ------------------------------------------------------- data helpers */
   function sourceInfo(name = state.activeSource, overview = state.overview) {
     if (!overview) return null;
     return overview.sources.find((source) => source.name === name) || null;
@@ -323,81 +409,475 @@
     return items;
   }
 
-  function renderSidebar() {
-    const overview = state.overview;
-    const list = document.getElementById('fund-list');
-    if (!overview) {
-      list.innerHTML = '<div class="group-label">暂无数据</div>';
-      return;
-    }
+  function poolCodes() {
+    return (state.overview && state.overview.pool) || [];
+  }
 
+  function dashboardUniverse(portfolio) {
     const source = activeSourceData();
-    if (!source) {
-      list.innerHTML = '<div class="group-label">还没有选择数据源</div>';
-      return;
-    }
-    if (!source.available) {
-      list.innerHTML = `<div class="group-label">${esc(source.label)} 暂无本地数据</div>`;
-      return;
+    const sourceName = source ? source.name : resolveActiveSource();
+    const items = activeFunds();
+    const map = new Map(items.map((fund) => [fund.code, { ...fund }]));
+
+    for (const code of poolCodes()) {
+      if (!map.has(code)) {
+        map.set(code, {
+          code,
+          name: null,
+          latest: null,
+          start: null,
+          rows: 0,
+          status: '未同步',
+          last_sync: null,
+          note: '',
+          latest_nav: null,
+          change_pct: null,
+          spark: [],
+          source: sourceName,
+          sourceLabel: source ? source.label : '',
+        });
+      }
     }
 
-    const query = state.query.trim().toLowerCase();
-    const funds = source.funds.filter(
+    for (const item of (portfolio && portfolio.items) || []) {
+      const existing = map.get(item.code);
+      if (existing) {
+        existing.holding = item.holdings;
+        existing.portfolioSource = item.source || existing.portfolioSource;
+        if (!existing.name && item.name) existing.name = item.name;
+      } else {
+        map.set(item.code, {
+          code: item.code,
+          name: item.name,
+          latest: item.holdings && item.holdings.latest_date,
+          start: null,
+          rows: 0,
+          status: '正常',
+          last_sync: null,
+          note: '',
+          latest_nav: item.holdings && item.holdings.latest_nav,
+          change_pct: null,
+          spark: [],
+          source: item.source || sourceName,
+          sourceLabel: '',
+          holding: item.holdings,
+          portfolioSource: item.source,
+        });
+      }
+    }
+    return [...map.values()];
+  }
+
+  function dashboardFunds(portfolio) {
+    const query = state.homeQuery.trim().toLowerCase();
+    let funds = dashboardUniverse(portfolio).filter(
       (fund) =>
         !query ||
         fund.code.includes(query) ||
         (fund.name || '').toLowerCase().includes(query)
     );
 
-    const blocks = [`<div class="group-label">${esc(source.label)} · ${funds.length}</div>`];
-    for (const fund of funds) {
-      blocks.push(`
-        <button class="fund-item" data-source="${esc(source.name)}" data-code="${esc(fund.code)}" title="${esc(fund.name || fund.code)}">
-          <span class="dot ${esc(source.name)}"></span>
-          <span class="name">${esc(displayName(fund.name))}</span>
-          <span class="code">${esc(fund.code)}</span>
-        </button>`);
-    }
-    list.innerHTML = blocks.length > 1 ? blocks.join('') : '<div class="group-label">没有匹配的基金</div>';
-    highlightActive();
-  }
+    if (state.homeFilter === 'holding') funds = funds.filter((fund) => fund.holding);
+    else if (state.homeFilter === 'other') funds = funds.filter((fund) => !fund.holding);
 
-  function highlightActive() {
-    const parts = currentRoute();
-    const activeSource = parts.name === 'fund' ? parts.parts[1] : null;
-    const activeCode = parts.name === 'fund' ? parts.parts[2] : null;
-    document.querySelectorAll('.fund-item').forEach((item) => {
-      const on = item.dataset.source === activeSource && item.dataset.code === activeCode;
-      item.classList.toggle('active', on);
+    const sort = state.homeSort;
+    funds.sort((left, right) => {
+      if (sort === 'change') {
+        return (Number(right.change_pct) || 0) - (Number(left.change_pct) || 0);
+      }
+      if (sort === 'name') {
+        return displayName(left.name).localeCompare(displayName(right.name), 'zh-CN');
+      }
+      const leftValue = left.holding ? Number(left.holding.market_value) || 0 : -1;
+      const rightValue = right.holding ? Number(right.holding.market_value) || 0 : -1;
+      if (rightValue !== leftValue) return rightValue - leftValue;
+      return left.code.localeCompare(right.code);
     });
+    return funds;
   }
 
-  function renderTopMeta() {
-    const overview = state.overview;
-    const target = document.getElementById('topbar-meta');
-    if (!overview || !target) return;
-    const source = activeSourceData();
-    const label = source ? source.label : '未选择数据源';
-    const funds = source ? source.funds.length : 0;
-    const rows = source ? source.funds.reduce((sum, fund) => sum + (fund.rows || 0), 0) : 0;
-    const lastSync = source
-      ? source.funds.reduce(
+  function portfolioTotals(items) {
+    const totals = {
+      invested: 0,
+      redeemed: 0,
+      net: 0,
+      market_value: 0,
+      profit: 0,
+      profit_pct: 0,
+      today: 0,
+      today_pct: 0,
+      realized: 0,
+      cost: 0,
+      buys: 0,
+    };
+    for (const item of items) {
+      const h = item.holdings || {};
+      totals.invested += Number(h.invested) || 0;
+      totals.redeemed += Number(h.redeemed) || 0;
+      totals.market_value += Number(h.market_value) || 0;
+      totals.realized += Number(h.realized) || 0;
+      totals.cost += Number(h.cost) || 0;
+      totals.today += Number(h.today_profit) || 0;
+      totals.buys += Number(item.transactions) || 0;
+    }
+    totals.net = totals.invested - totals.redeemed;
+    totals.profit = totals.market_value - totals.net;
+    totals.profit_pct = totals.net ? (totals.profit / totals.net) * 100 : 0;
+    const base = totals.market_value - totals.today;
+    totals.today_pct = base ? (totals.today / base) * 100 : 0;
+    return totals;
+  }
+
+  function fundHref(fund) {
+    const source = fund.portfolioSource || fund.source || resolveActiveSource();
+    if (!source) return '';
+    return `#/fund/${esc(source)}/${esc(fund.code)}`;
+  }
+
+  /* ------------------------------------------------------- portfolio io */
+  async function loadManifest() {
+    if (state.manifest) return state.manifest;
+    state.manifest = await api(API.manifest);
+    return state.manifest;
+  }
+
+  async function loadStaticNav(code, manifest) {
+    const item = (manifest.funds || []).find((fund) => fund.code === code);
+    if (!item || !item.source) {
+      return { source: null, name: null, series: [] };
+    }
+    const key = `${item.source}:${code}`;
+    if (!state.navCache.has(key)) {
+      state.navCache.set(key, api(API.nav(item.source, code)));
+    }
+    const payload = await state.navCache.get(key);
+    return {
+      source: item.source,
+      name: item.name,
+      series: (payload.rows || [])
+        .filter((row) => row[1] !== null && row[1] !== undefined)
+        .map((row) => [row[0], Number(row[1])]),
+    };
+  }
+
+  async function loadLocalPortfolio() {
+    const list = await api(API.portfolio);
+    const transactions = new Map();
+    const navMap = new Map();
+    const details = new Map();
+
+    await Promise.all(
+      list.items.map(async (item) => {
+        const source = item.source || resolveActiveSource();
+        const detailPromise = api(API.portfolioDetail(item.code)).catch(() => null);
+        const navPromise = source
+          ? api(API.nav(source, item.code)).catch(() => null)
+          : Promise.resolve(null);
+        const [detail, nav] = await Promise.all([detailPromise, navPromise]);
+        if (detail) {
+          details.set(item.code, detail);
+          transactions.set(item.code, detail.transactions || []);
+        }
+        if (nav) {
+          navMap.set(
+            item.code,
+            (nav.rows || [])
+              .filter((row) => row[1] !== null && row[1] !== undefined)
+              .map((row) => [row[0], Number(row[1])])
+          );
+        }
+      })
+    );
+
+    return {
+      items: list.items,
+      transactions,
+      navMap,
+      details,
+      needsLogin: false,
+      cloudMissing: false,
+      ready: true,
+    };
+  }
+
+  async function loadStaticPortfolio() {
+    if (!window.FundCloud || !window.FundCloud.isConfigured()) {
+      return {
+        items: [],
+        transactions: new Map(),
+        navMap: new Map(),
+        details: new Map(),
+        needsLogin: false,
+        cloudMissing: true,
+        ready: true,
+      };
+    }
+    const session = await window.FundCloud.getSession();
+    if (!session) {
+      return {
+        items: [],
+        transactions: new Map(),
+        navMap: new Map(),
+        details: new Map(),
+        needsLogin: true,
+        cloudMissing: false,
+        ready: true,
+      };
+    }
+    state.authEmail = (session.user && session.user.email) || '';
+
+    const transactions = await window.FundCloud.listTransactions();
+    const groups = new Map();
+    for (const tx of transactions) {
+      if (!groups.has(tx.code)) groups.set(tx.code, []);
+      groups.get(tx.code).push(tx);
+    }
+    const manifest = await loadManifest();
+    const items = [];
+    const txMap = new Map();
+    const navMap = new Map();
+    const details = new Map();
+
+    for (const [code, rows] of groups) {
+      const navInfo = await loadStaticNav(code, manifest);
+      const holdings = window.FundCalc.computeHoldings(rows, navInfo.series);
+      const detailRows = holdings.detail || [];
+      const byId = new Map(
+        detailRows
+          .filter((row) => row.id !== null && row.id !== undefined)
+          .map((row) => [String(row.id), row])
+      );
+      const enriched = rows.map((tx) => {
+        const extra = byId.get(String(tx.id)) || {};
+        return {
+          ...tx,
+          trade_time: window.FundCalc.formatTradeTime(tx.trade_time),
+          nav_date: extra.nav_date,
+          nav: extra.nav,
+          shares: extra.shares,
+        };
+      });
+      const summary = { ...holdings };
+      delete summary.detail;
+      items.push({
+        code,
+        name: navInfo.name,
+        source: navInfo.source,
+        transactions: rows.length,
+        holdings: summary,
+      });
+      txMap.set(code, rows);
+      navMap.set(code, navInfo.series);
+      details.set(code, {
+        code,
+        name: navInfo.name,
+        source: navInfo.source,
+        holdings: summary,
+        transactions: enriched,
+      });
+    }
+
+    items.sort(
+      (left, right) =>
+        (right.holdings.market_value || 0) - (left.holdings.market_value || 0)
+    );
+    return {
+      items,
+      transactions: txMap,
+      navMap,
+      details,
+      needsLogin: false,
+      cloudMissing: false,
+      ready: true,
+    };
+  }
+
+  async function loadPortfolioData(force = false) {
+    if (!force && state.portfolio && state.portfolio.ready) return state.portfolio;
+    const data = STATIC_MODE ? await loadStaticPortfolio() : await loadLocalPortfolio();
+    state.portfolio = data;
+    state.homeTrend = null;
+    renderHeader();
+    return data;
+  }
+
+  /* --------------------------------------------------- portfolio series */
+  function buildPortfolioSeries(items, transactions, navMap) {
+    const funds = [];
+    for (const item of items || []) {
+      const series = (navMap.get(item.code) || [])
+        .filter(([date, nav]) => date && Number.isFinite(Number(nav)))
+        .map(([date, nav]) => [date, Number(nav)])
+        .sort((left, right) => left[0].localeCompare(right[0]));
+      if (!series.length) continue;
+
+      const txs = (transactions.get(item.code) || [])
+        .filter((tx) => (tx.status || 'ok') === 'ok')
+        .slice()
+        .sort((left, right) =>
+          String(left.trade_time).localeCompare(String(right.trade_time))
+        );
+
+      const events = new Map();
+      for (const tx of txs) {
+        const [navDate, nav] = window.FundCalc.confirmNav(series, tx.trade_time);
+        const amount = Number(tx.amount) || 0;
+        if (!navDate || !nav || !amount) continue;
+        if (!events.has(navDate)) events.set(navDate, []);
+        events.get(navDate).push({ type: tx.type, amount, nav });
+      }
+      if (!events.size) continue;
+
+      const navByDate = new Map(series);
+      const navDates = series.map((row) => row[0]);
+      const firstEvent = [...events.keys()].sort()[0];
+      const activeDates = navDates.filter((date) => date >= firstEvent);
+      if (!activeDates.length) continue;
+
+      const sharesAt = new Map();
+      const flowAt = new Map();
+      let shares = 0;
+      let invested = 0;
+      let redeemed = 0;
+      for (const date of activeDates) {
+        for (const event of events.get(date) || []) {
+          if (event.type === 'buy') {
+            shares += event.amount / event.nav;
+            invested += event.amount;
+          } else {
+            const sold = Math.min(event.amount / event.nav, shares);
+            shares -= sold;
+            redeemed += event.amount;
+          }
+        }
+        sharesAt.set(date, shares);
+        flowAt.set(date, { invested, redeemed });
+      }
+
+      funds.push({
+        code: item.code,
+        series,
+        navByDate,
+        navDates,
+        activeDates,
+        sharesAt,
+        flowAt,
+        firstEvent,
+        navIdx: 0,
+        shareIdx: 0,
+        flowIdx: 0,
+        nav: null,
+        shares: null,
+        invested: 0,
+        redeemed: 0,
+      });
+    }
+
+    if (!funds.length) return [];
+    const allDates = [...new Set(funds.flatMap((fund) => fund.activeDates))].sort();
+    const startDate = funds.map((fund) => fund.firstEvent).sort()[0];
+    const points = [];
+
+    for (const date of allDates) {
+      if (date < startDate) continue;
+      let value = 0;
+      let invested = 0;
+      let redeemed = 0;
+      for (const fund of funds) {
+        while (fund.navIdx < fund.navDates.length && fund.navDates[fund.navIdx] <= date) {
+          fund.nav = fund.navByDate.get(fund.navDates[fund.navIdx]);
+          fund.navIdx += 1;
+        }
+        while (fund.shareIdx < fund.activeDates.length && fund.activeDates[fund.shareIdx] <= date) {
+          fund.shares = fund.sharesAt.get(fund.activeDates[fund.shareIdx]);
+          fund.shareIdx += 1;
+        }
+        while (fund.flowIdx < fund.activeDates.length && fund.activeDates[fund.flowIdx] <= date) {
+          const flow = fund.flowAt.get(fund.activeDates[fund.flowIdx]);
+          fund.invested = flow.invested;
+          fund.redeemed = flow.redeemed;
+          fund.flowIdx += 1;
+        }
+        if (fund.nav === null || fund.shares === null) continue;
+        value += fund.shares * fund.nav;
+        invested += fund.invested;
+        redeemed += fund.redeemed;
+      }
+      points.push({
+        date,
+        value: round2(value),
+        profit: round2(value + redeemed - invested),
+        net: round2(invested - redeemed),
+      });
+    }
+    return points;
+  }
+
+  function dailyProfit(points) {
+    if (!points.length) return [];
+    const latest = points[points.length - 1].date;
+    const start = dayOffset(latest, -92);
+    const sliced = points.filter((point) => point.date >= start);
+    const result = [];
+    for (let index = 1; index < sliced.length; index += 1) {
+      result.push({
+        date: sliced[index].date,
+        value: round2(sliced[index].profit - sliced[index - 1].profit),
+      });
+    }
+    return result;
+  }
+
+  /* ------------------------------------------------------------- header */
+  function renderHeader() {
+    const target = document.getElementById('header-status');
+    if (target) {
+      const overview = state.overview;
+      const source = activeSourceData();
+      if (!overview || !source) {
+        target.innerHTML = '<span class="status-dot off"></span>等待数据';
+      } else {
+        const funds = source.funds.length;
+        const latest = source.funds.reduce(
+          (acc, fund) => (fund.latest && (!acc || fund.latest > acc) ? fund.latest : acc),
+          null
+        );
+        const lastSync = source.funds.reduce(
           (acc, fund) => (fund.last_sync && (!acc || fund.last_sync > acc) ? fund.last_sync : acc),
           null
-        )
-      : null;
-    target.textContent = `${label} · ${int(funds)} 只基金 · ${int(rows)} 条记录 · 最近同步 ${shortTime(lastSync)}`;
-    const hint = document.getElementById('sync-hint');
-    if (hint) hint.textContent = `预期最新交易日 ${overview.expected_date}`;
+        );
+        target.innerHTML = `
+          <span class="status-dot ${source.available ? 'ok' : 'off'}"></span>
+          <span>${esc(source.label)} · ${int(funds)} 只 · 最新 ${esc(latest || '—')}</span>
+          <span class="header-sep">/</span>
+          <span>同步 ${esc(shortTime(lastSync))}</span>
+          <span class="header-sep">/</span>
+          <span>预期 ${esc(overview.expected_date || '—')}</span>`;
+      }
+    }
+
+    const account = document.getElementById('account-slot');
+    if (account) {
+      if (STATIC_MODE) {
+        if (state.authEmail) {
+          account.innerHTML = `<span class="account-mail" title="${esc(state.authEmail)}">${esc(state.authEmail)}</span>
+            <button class="link-btn" data-action="logout">退出</button>`;
+        } else {
+          account.innerHTML = '<span class="account-mail muted">未登录</span>';
+        }
+      } else {
+        account.innerHTML = '<span class="account-mail muted">本地模式</span>';
+      }
+    }
   }
 
-  /* ---------------------------------------------------------- router */
+  /* ------------------------------------------------------------- router */
   function currentRoute() {
     const raw = location.hash.replace(/^#\/?/, '');
     const [path, query = ''] = raw.split('?');
     const parts = path.split('/').filter(Boolean);
     return {
-      name: parts[0] || 'overview',
+      name: parts[0] || 'home',
       parts,
       params: new URLSearchParams(query),
     };
@@ -405,143 +885,734 @@
 
   async function route() {
     if (!state.overview) await refreshOverview();
-    const route = currentRoute();
-    disposeChart();
-    document.querySelectorAll('.tabs a').forEach((link) => {
-      const tab = link.dataset.tab;
-      const active =
-        tab === route.name || (route.name === 'fund' && tab === 'overview');
-      link.classList.toggle('active', active);
-    });
-    highlightActive();
-    view().innerHTML = '<div class="loading">加载中…</div>';
-
-    if (route.name === 'fund' && route.parts[1] && route.parts[2]) {
-      const modeParam = route.params.get('mode');
-      const rangeParam = route.params.get('range');
-      if (modeParam && ['nav', 'acc'].includes(modeParam)) {
-        state.mode = modeParam;
-      }
-      if (rangeParam && RANGE_DAYS[rangeParam] !== undefined) {
-        state.range = rangeParam;
-      }
-      renderFund(route.parts[1], route.parts[2]);
-    } else if (route.name === 'compare') {
-      renderCompare(route.parts[1] || '');
-    } else if (route.name === 'portfolio') {
-      renderPortfolio(route.parts[1] || '');
-    } else if (route.name === 'status') {
-      renderStatus();
-    } else if (route.name === 'config') {
-      if (STATIC_MODE) {
-        location.hash = '#/overview';
-        return;
-      }
-      renderConfig();
-    } else {
-      renderOverview();
+    const here = currentRoute();
+    if (
+      state.settingsOpen &&
+      !['config', 'status', 'compare'].includes(here.name)
+    ) {
+      state.settingsOpen = false;
+      disposeModalCharts();
+      const modal = document.getElementById('settings-modal');
+      if (modal) modal.hidden = true;
+      document.body.classList.remove('modal-open');
     }
+    disposeChart();
+    disposeModalCharts();
+    renderHeader();
+
+    if (here.name === 'fund' && here.parts[1] && here.parts[2]) {
+      const modeParam = here.params.get('mode');
+      const rangeParam = here.params.get('range');
+      if (modeParam && ['nav', 'acc'].includes(modeParam)) state.mode = modeParam;
+      if (rangeParam && RANGE_DAYS[rangeParam] !== undefined) state.range = rangeParam;
+      await renderFund(here.parts[1], here.parts[2]);
+      return;
+    }
+
+    if (here.name === 'portfolio') {
+      await redirectPortfolio(here.parts[1] || '');
+      return;
+    }
+
+    if (here.name === 'config' || here.name === 'status' || here.name === 'compare') {
+      await renderHome();
+      const tab = here.name === 'config' ? 'pool' : here.name;
+      openSettings(tab, { code: here.parts[1] || '', keepHash: true });
+      return;
+    }
+
+    await renderHome();
   }
 
-  /* -------------------------------------------------------- overview */
-  async function renderOverview() {
-    if (!state.overview) await refreshOverview();
-    const overview = state.overview;
+  async function redirectPortfolio(code) {
+    try {
+      const portfolio = await loadPortfolioData();
+      const item = code
+        ? portfolio.items.find((entry) => entry.code === code)
+        : portfolio.items[0];
+      if (item) {
+        const source = item.source || resolveActiveSource();
+        if (source) {
+          location.replace(`#/fund/${encodeURIComponent(source)}/${encodeURIComponent(item.code)}`);
+          return;
+        }
+      }
+    } catch (error) {
+      console.error(error);
+    }
+    location.replace('#/home');
+  }
+
+  /* --------------------------------------------------------------- home */
+  async function renderHome() {
     const root = view();
+    root.innerHTML = '<div class="loading">加载中…</div>';
+    let portfolio;
+    let portfolioError = null;
+    try {
+      portfolio = await loadPortfolioData();
+    } catch (error) {
+      portfolioError = error;
+      portfolio = {
+        items: [],
+        transactions: new Map(),
+        navMap: new Map(),
+        details: new Map(),
+      };
+    }
+
+    const overview = state.overview;
     const source = activeSourceData();
-
-    if (!overview || !source) {
-      root.innerHTML = `
-        <div class="page-head"><div><h1 class="page-title">概览</h1><p class="page-sub">${STATIC_MODE ? '还没有可展示的静态数据' : '还没有选择数据源'}</p></div></div>
-        <div class="card"><div class="empty">
-          <h3>${STATIC_MODE ? '等待第一次同步' : '先去配置页选一个数据源'}</h3>
-          <p>${STATIC_MODE ? 'GitHub Actions 完成同步并部署后，这里会出现基金数据。' : '数据源在「配置」页统一管理，首页只展示选中的那一个。'}</p>
-          ${STATIC_MODE ? '' : '<a class="btn primary" href="#/config">打开配置</a>'}
-        </div></div>`;
+    if (!overview) {
+      root.innerHTML = errorBox(new Error('总览数据不可用'));
       return;
     }
 
-    if (!source.available || !source.funds.length) {
-      root.innerHTML = `
-        <div class="page-head">
-          <div><h1 class="page-title">概览</h1><p class="page-sub">当前数据源：${esc(source.label)}</p></div>
-          ${STATIC_MODE ? '' : '<a class="btn" href="#/config">切换数据源</a>'}
-        </div>
-        <div class="card"><div class="empty">
-          <h3>${esc(source.label)} 还没有数据</h3>
-          <p>${STATIC_MODE ? '等待 GitHub Actions 完成同步并重新部署。' : '可以在「配置」页一键同步，或运行命令：'}</p>
-          ${STATIC_MODE ? '' : '<code>python -m fund_fetcher sync --all</code>'}
-        </div></div>`;
-      return;
-    }
+    const totals = portfolioTotals(portfolio.items);
+    const funds = dashboardFunds(portfolio);
+    state.homeFunds = funds;
+    state.homeTotals = totals;
 
-    const funds = source.funds.slice().sort((a, b) => a.code.localeCompare(b.code));
-    const rowsCount = funds.reduce((sum, fund) => sum + (fund.rows || 0), 0);
-    const lastSync = funds.reduce(
-      (acc, fund) => (fund.last_sync && (!acc || fund.last_sync > acc) ? fund.last_sync : acc),
-      null
-    );
-    const latest = funds.reduce(
+    if (!state.homeTrend) {
+      state.homeTrend = buildPortfolioSeries(
+        portfolio.items,
+        portfolio.transactions || new Map(),
+        portfolio.navMap || new Map()
+      );
+    }
+    const trend = state.homeTrend || [];
+
+    const latestNav = funds.reduce(
       (acc, fund) => (fund.latest && (!acc || fund.latest > acc) ? fund.latest : acc),
       null
     );
-
-    const cards = [
-      ['数据源', source.label, `共 ${overview.sources.filter((item) => item.available).length} 个可用`],
-      ['基金数量', int(funds.length), '当前数据源'],
-      ['净值记录', int(rowsCount), '当前数据源'],
-      ['最近同步', shortTime(lastSync), `最新净值日 ${latest || '—'}`],
+    const kpis = [
+      ['累计买入', yuan(totals.invested), `${int(totals.buys)} 笔交易`, ''],
+      ['当前市值', yuan(totals.market_value), `${portfolio.items.length} 只持仓`, ''],
+      ['净投入', yuan(totals.net), '买入 − 卖出', ''],
+      ['总收益', signedYuan(totals.profit), `总收益率 ${signed(totals.profit_pct)}`, signClass(totals.profit)],
+      ['当日收益', signedYuan(totals.today), `当日 ${signed(totals.today_pct)}`, signClass(totals.today)],
+      ['已实现收益', signedYuan(totals.realized), '卖出部分落袋', signClass(totals.realized)],
     ];
 
-    const rows = funds
-      .map(
-        (fund) => `<tr>
-          <td class="num muted">${esc(fund.code)}</td>
-          <td>${esc(displayName(fund.name))}</td>
-          <td class="num">${esc(fund.latest || '—')}</td>
-          <td class="num">${int(fund.rows)}</td>
-          <td>${statusPill(fund.status)}</td>
-          <td>${esc(shortTime(fund.last_sync))}</td>
-          <td><a class="link" href="#/fund/${esc(source.name)}/${esc(fund.code)}">查看</a>
-              &nbsp;<a class="link" href="#/compare/${esc(fund.code)}">对比</a></td>
-        </tr>`
-      )
-      .join('');
-
     root.innerHTML = `
-      <div class="page-head">
+      <div class="home-head">
         <div>
-          <h1 class="page-title">概览</h1>
-          <p class="page-sub">当前数据源：${esc(source.label)}${STATIC_MODE ? ' · 静态数据' : ` · 数据目录 ${esc(overview.data_dir)}`}</p>
+          <h1 class="page-title">我的持仓</h1>
+          <p class="page-sub">${esc(source ? source.label : '未选择数据源')} · 最新净值日 ${esc(latestNav || '—')} · 预期 ${esc(overview.expected_date || '—')}</p>
         </div>
-        ${STATIC_MODE ? '' : '<a class="btn" href="#/config">切换数据源</a>'}
+        <div class="home-head-actions">
+          <span class="muted-inline">${STATIC_MODE ? (portfolio.cloudMissing ? '静态数据 · 持仓未配置' : '静态数据 · 持仓来自 Supabase') : '本地 SQLite'}</span>
+          <button class="btn" data-action="open-status">同步状态</button>
+        </div>
       </div>
-      <div class="stat-grid">${cards
-        .map(
-          ([label, value, hint]) => `<div class="card stat-card">
-            <div class="label">${esc(label)}</div>
-            <div class="value">${esc(value)}</div>
-            <div class="hint">${esc(hint)}</div>
-          </div>`
-        )
-        .join('')}</div>
 
-      <div class="card panel">
-        <div class="panel-head">
-          <span class="panel-title">基金清单</span>
-          <span class="panel-sub">${esc(source.label)} · ${funds.length} 只</span>
-          <div class="panel-actions"><a class="btn" href="#/status">查看同步状态</a></div>
+      ${portfolioError ? `<div class="error-box" style="margin-bottom:14px">持仓加载失败：${esc(portfolioError.message)}</div>` : ''}
+      ${portfolio.needsLogin ? loginFormHtml('登录后查看持仓', 'GitHub Pages 使用 Supabase 账号登录') : ''}
+      ${portfolio.cloudMissing ? `<div class="card panel"><div class="empty">
+        <h3>持仓功能尚未配置</h3>
+        <p>GitHub Pages 构建时未提供 SUPABASE_URL / SUPABASE_ANON_KEY，公开行情不受影响。</p>
+      </div></div>` : ''}
+
+      <div class="kpi-grid">
+        ${kpis
+          .map(
+            ([label, value, hint, cls]) => `<div class="kpi-card">
+              <div class="kpi-label">${esc(label)}</div>
+              <div class="kpi-value ${cls}">${esc(value)}</div>
+              <div class="kpi-hint ${cls}">${esc(hint)}</div>
+            </div>`
+          )
+          .join('')}
+      </div>
+
+      <div class="dash-top">
+        <div class="card panel trend-card">
+          <div class="panel-head">
+            <span class="panel-title">持仓收益走势</span>
+            <span class="panel-sub">实线 总资产 · 虚线 累计收益</span>
+            <div class="panel-actions">
+              <div class="seg compact" id="home-range">
+                ${HOME_RANGES.map(
+                  (range) =>
+                    `<button data-home-range="${range}" class="${state.homeRange === range ? 'active' : ''}">${RANGE_LABELS[range]}</button>`
+                ).join('')}
+              </div>
+            </div>
+          </div>
+          <div id="trend-chart" class="chart chart-trend"></div>
         </div>
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead><tr><th class="num">代码</th><th>名称</th><th class="num">最新净值日</th><th class="num">记录数</th><th>状态</th><th>上次同步</th><th>操作</th></tr></thead>
-            <tbody>${rows}</tbody>
-          </table>
+
+        <div class="card panel alloc-card">
+          <div class="panel-head">
+            <span class="panel-title">资产配置</span>
+            <span class="panel-sub">按持仓市值</span>
+          </div>
+          <div id="alloc-chart" class="chart chart-alloc"></div>
+          <div class="alloc-legend" id="alloc-legend"></div>
         </div>
+      </div>
+
+      <div class="dash-main">
+        <div class="dash-left">
+          <div class="card panel fund-panel">
+            <div class="panel-head">
+              <span class="panel-title">全部基金</span>
+              <span class="panel-sub" id="fund-count">${funds.length} 只</span>
+              <div class="panel-actions fund-tools">
+                <div class="seg compact" id="home-filter">
+                  <button data-home-filter="all" class="${state.homeFilter === 'all' ? 'active' : ''}">全部</button>
+                  <button data-home-filter="holding" class="${state.homeFilter === 'holding' ? 'active' : ''}">持仓</button>
+                  <button data-home-filter="other" class="${state.homeFilter === 'other' ? 'active' : ''}">未持有</button>
+                </div>
+                <input class="input search-input" id="fund-search" placeholder="搜索名称或代码" value="${esc(state.homeQuery)}" autocomplete="off" spellcheck="false">
+                <select class="select" id="home-sort">
+                  <option value="holding" ${state.homeSort === 'holding' ? 'selected' : ''}>按持仓金额</option>
+                  <option value="change" ${state.homeSort === 'change' ? 'selected' : ''}>按日涨跌</option>
+                  <option value="name" ${state.homeSort === 'name' ? 'selected' : ''}>按名称</option>
+                </select>
+              </div>
+            </div>
+            <div id="fund-table-slot"></div>
+          </div>
+
+          <div class="card panel calendar-card">
+            <div class="panel-head">
+              <span class="panel-title">收益日历</span>
+              <span class="panel-sub">近 3 个月每日盈亏</span>
+            </div>
+            <div id="calendar-chart" class="chart chart-calendar"></div>
+          </div>
+        </div>
+
+        <aside class="dash-rail">
+          <div class="card rail-card">
+            <div class="rail-head"><span>今日收益贡献</span><span class="rail-sub">元</span></div>
+            <div class="rail-body" id="contribution-list"></div>
+          </div>
+          <div class="card rail-card">
+            <div class="rail-head"><span>基金池涨跌榜</span><span class="rail-sub">日涨跌</span></div>
+            <div class="rail-body" id="movers-list"></div>
+          </div>
+          <div class="card rail-card">
+            <div class="rail-head"><span>持仓集中度</span><span class="rail-sub">占比</span></div>
+            <div class="rail-body" id="concentration-list"></div>
+          </div>
+          <div class="card rail-card">
+            <div class="rail-head"><span>数据健康</span><button class="link-btn" data-action="open-status">详情</button></div>
+            <div class="rail-body" id="health-list"></div>
+          </div>
+        </aside>
       </div>`;
+
+    paintFundList();
+    paintContribution();
+    paintMovers();
+    paintConcentration();
+    paintHealth();
+    paintHomeCharts(trend, portfolio.items);
+    bindHomeEvents();
   }
 
-  /* ------------------------------------------------------------ fund */
+  function paintFundList() {
+    const slot = document.getElementById('fund-table-slot');
+    const count = document.getElementById('fund-count');
+    if (!slot) return;
+    const funds = state.homeFunds || [];
+    if (count) count.textContent = `${funds.length} 只`;
+    if (!funds.length) {
+      slot.innerHTML = '<div class="empty"><h3>没有匹配的基金</h3><p>在设置中把基金代码加入基金池，或调整筛选条件。</p></div>';
+      return;
+    }
+    const totalValue = state.homeTotals ? state.homeTotals.market_value : 0;
+    const rows = funds.map((fund) => fundRowHtml(fund, totalValue)).join('');
+    const cards = funds.map((fund) => fundCardHtml(fund, totalValue)).join('');
+    slot.innerHTML = `
+      <div class="table-wrap fund-table-wrap">
+        <table class="data-table fund-table">
+          <thead><tr>
+            <th>基金</th><th class="num">最新净值</th><th class="num">日涨跌</th>
+            <th class="num">持仓金额</th><th class="num">持仓收益</th><th class="num">占比</th>
+            <th class="num">近30日</th><th>状态</th>
+          </tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+      <div class="fund-cards">${cards}</div>`;
+  }
+
+  function fundCardHtml(fund, totalValue) {
+    const holding = fund.holding;
+    const marketValue = holding ? Number(holding.market_value) || 0 : 0;
+    const change = fund.change_pct;
+    const profit = holding ? Number(holding.profit) || 0 : null;
+    const profitPct = holding ? Number(holding.profit_pct) || 0 : null;
+    const href = fund.status === '未同步' && !fund.rows ? '' : fundHref(fund);
+    return `<div class="fund-card" ${href ? `data-href="${href}"` : ''}>
+      <div class="fund-card-head">
+        <div>
+          <div class="fund-card-name">${esc(displayName(fund.name))}</div>
+          <div class="fund-card-code"><span class="mono">${esc(fund.code)}</span>${fund.portfolioSource ? '<span class="tag-hold">持仓</span>' : ''}${fund.rows ? `<button class="link-btn" data-action="open-compare" data-code="${esc(fund.code)}">对比</button>` : ''}</div>
+        </div>
+        ${statusPill(fund.status)}
+      </div>
+      <div class="fund-card-metrics">
+        <div><span>日涨跌</span><b class="${signClass(change)}">${change === null || change === undefined || change === '' ? '—' : signed(change)}</b></div>
+        <div><span>持仓金额</span><b>${holding ? `¥${money(marketValue)}` : '—'}</b></div>
+        <div><span>持仓收益</span><b class="${signClass(profit)}">${holding ? signedYuan(profit) : '—'}</b></div>
+        <div><span>收益率</span><b class="${signClass(profitPct)}">${holding ? signed(profitPct) : '—'}</b></div>
+      </div>
+    </div>`;
+  }
+
+  function fundRowHtml(fund, totalValue) {
+    const holding = fund.holding;
+    const marketValue = holding ? Number(holding.market_value) || 0 : 0;
+    const weight = totalValue > 0 ? (marketValue / totalValue) * 100 : 0;
+    const href = fund.status === '未同步' && !fund.rows ? '' : fundHref(fund);
+    const change = fund.change_pct;
+    const profit = holding ? Number(holding.profit) || 0 : null;
+    const profitPct = holding ? Number(holding.profit_pct) || 0 : null;
+    return `<tr class="fund-row" ${href ? `data-href="${href}"` : ''} data-code="${esc(fund.code)}">
+      <td class="fund-cell">
+        <div class="fund-name">${esc(displayName(fund.name))}</div>
+        <div class="fund-meta"><span class="mono">${esc(fund.code)}</span>${fund.portfolioSource ? '<span class="tag-hold">持仓</span>' : ''}${fund.rows ? `<button class="link-btn fund-compare" data-action="open-compare" data-code="${esc(fund.code)}">对比</button>` : ''}</div>
+      </td>
+      <td class="num">
+        <div class="mono">${esc(fund.latest_nav ? num(fund.latest_nav) : '—')}</div>
+        <div class="cell-sub">${esc(fund.latest || '—')}</div>
+      </td>
+      <td class="num ${signClass(change)}">${change === null || change === undefined || change === '' ? '—' : signed(change)}</td>
+      <td class="num">${holding ? `¥${money(marketValue)}` : '<span class="muted">—</span>'}</td>
+      <td class="num">
+        ${holding
+          ? `<div class="${signClass(profit)}">${signedYuan(profit)}</div><div class="cell-sub ${signClass(profit)}">${signed(profitPct)}</div>`
+          : '<span class="muted">—</span>'}
+      </td>
+      <td class="num">
+        ${holding
+          ? `<div class="weight-cell"><span>${weight.toFixed(1)}%</span><span class="weight-bar"><i style="width:${Math.min(weight, 100).toFixed(1)}%"></i></span></div>`
+          : '<span class="muted">—</span>'}
+      </td>
+      <td class="num">${sparklineHtml(fund.spark)}</td>
+      <td>${statusPill(fund.status)}</td>
+    </tr>`;
+  }
+
+  function sparklineHtml(points) {
+    const values = (points || []).map(Number).filter(Number.isFinite);
+    if (values.length < 2) return '<span class="muted">—</span>';
+    const width = 110;
+    const height = 28;
+    const padding = 2;
+    const min = Math.min(...values);
+    const max = Math.max(...values);
+    const span = max - min || 1;
+    const step = (width - padding * 2) / (values.length - 1);
+    const coords = values.map((value, index) => {
+      const x = padding + index * step;
+      const y = height - padding - ((value - min) / span) * (height - padding * 2);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    });
+    const up = values[values.length - 1] >= values[0];
+    return `<svg class="sparkline ${up ? 'up' : 'down'}" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" aria-hidden="true">
+      <polyline points="${coords.join(' ')}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>
+    </svg>`;
+  }
+
+  function paintContribution() {
+    const target = document.getElementById('contribution-list');
+    if (!target) return;
+    const items = ((state.portfolio && state.portfolio.items) || [])
+      .filter((item) => item.holdings)
+      .slice()
+      .sort(
+        (left, right) =>
+          Math.abs(Number(right.holdings.today_profit) || 0) -
+          Math.abs(Number(left.holdings.today_profit) || 0)
+      )
+      .slice(0, 6);
+    if (!items.length) {
+      target.innerHTML = '<div class="rail-empty">还没有持仓</div>';
+      return;
+    }
+    const max = Math.max(
+      ...items.map((item) => Math.abs(Number(item.holdings.today_profit) || 0)),
+      1
+    );
+    target.innerHTML = items
+      .map((item) => {
+        const profit = Number(item.holdings.today_profit) || 0;
+        const width = (Math.abs(profit) / max) * 100;
+        return `<div class="rank-row">
+          <div class="rank-main">
+            <span class="rank-name">${esc(displayName(item.name))}</span>
+            <span class="mono ${signClass(profit)}">${signedMoney(profit)}</span>
+          </div>
+          <div class="bar-track"><i class="${signClass(profit)}" style="width:${width.toFixed(1)}%"></i></div>
+        </div>`;
+      })
+      .join('');
+  }
+
+  function paintMovers() {
+    const target = document.getElementById('movers-list');
+    if (!target) return;
+    const funds = activeFunds().filter(
+      (fund) =>
+        fund.change_pct !== null &&
+        fund.change_pct !== undefined &&
+        fund.change_pct !== '' &&
+        Number.isFinite(Number(fund.change_pct))
+    );
+    if (!funds.length) {
+      target.innerHTML = '<div class="rail-empty">暂无涨跌数据</div>';
+      return;
+    }
+    const sorted = funds
+      .slice()
+      .sort((left, right) => Number(right.change_pct) - Number(left.change_pct));
+    const gainers = sorted.filter((fund) => Number(fund.change_pct) > 0).slice(0, 4);
+    const losers = sorted
+      .filter((fund) => Number(fund.change_pct) < 0)
+      .slice(-4)
+      .reverse();
+    const row = (fund) => `<a class="mover-row" href="${fundHref(fund)}">
+      <span class="rank-name">${esc(displayName(fund.name))}</span>
+      <span class="mono ${signClass(fund.change_pct)}">${signed(fund.change_pct)}</span>
+    </a>`;
+    target.innerHTML = `
+      <div class="mover-block"><div class="mover-title">领涨</div>${gainers.length ? gainers.map(row).join('') : '<div class="rail-empty">暂无上涨</div>'}</div>
+      <div class="mover-block"><div class="mover-title">领跌</div>${losers.length ? losers.map(row).join('') : '<div class="rail-empty">暂无下跌</div>'}</div>`;
+  }
+
+  function paintConcentration() {
+    const target = document.getElementById('concentration-list');
+    if (!target) return;
+    const items = ((state.portfolio && state.portfolio.items) || [])
+      .filter((item) => Number(item.holdings && item.holdings.market_value) > 0)
+      .slice()
+      .sort(
+        (left, right) =>
+          Number(right.holdings.market_value) - Number(left.holdings.market_value)
+      );
+    const total = items.reduce((sum, item) => sum + (Number(item.holdings.market_value) || 0), 0);
+    if (!items.length || total <= 0) {
+      target.innerHTML = '<div class="rail-empty">还没有持仓</div>';
+      return;
+    }
+    const top1 = (Number(items[0].holdings.market_value) / total) * 100;
+    const top3 =
+      (items
+        .slice(0, 3)
+        .reduce((sum, item) => sum + (Number(item.holdings.market_value) || 0), 0) /
+        total) *
+      100;
+    target.innerHTML = `
+      <div class="concentration-main">
+        <div><span>最大持仓</span><b>${top1.toFixed(1)}%</b></div>
+        <div><span>Top3</span><b>${top3.toFixed(1)}%</b></div>
+        <div><span>持仓数</span><b>${items.length}</b></div>
+      </div>
+      <div class="concentration-name">${esc(displayName(items[0].name))}</div>
+      <div class="bar-track large"><i class="accent" style="width:${Math.min(top3, 100).toFixed(1)}%"></i></div>`;
+  }
+
+  function paintHealth() {
+    const target = document.getElementById('health-list');
+    if (!target) return;
+    const source = activeSourceData();
+    const funds = dashboardUniverse(state.portfolio);
+    const counts = { 正常: 0, 待更新: 0, 失败: 0, 未同步: 0, 无数据: 0 };
+    for (const fund of funds) counts[fund.status] = (counts[fund.status] || 0) + 1;
+    const lastSync = (source ? source.funds : []).reduce(
+      (acc, fund) => (fund.last_sync && (!acc || fund.last_sync > acc) ? fund.last_sync : acc),
+      null
+    );
+    target.innerHTML = `
+      <div class="health-grid">
+        <span class="health-pill status-ok">正常 ${counts['正常'] || 0}</span>
+        <span class="health-pill status-待更新">待更新 ${counts['待更新'] || 0}</span>
+        <span class="health-pill status-失败">失败 ${counts['失败'] || 0}</span>
+        <span class="health-pill status-未同步">未同步 ${counts['未同步'] || 0}</span>
+      </div>
+      <div class="health-line">最近同步 <b>${esc(shortTime(lastSync))}</b></div>
+      <div class="health-line">预期交易日 <b>${esc((state.overview && state.overview.expected_date) || '—')}</b></div>`;
+  }
+
+  function paintHomeCharts(trend, items) {
+    paintTrendChart(trend);
+    paintAllocationChart(items);
+    paintCalendarChart(trend);
+  }
+
+  function paintTrendChart(points) {
+    const container = document.getElementById('trend-chart');
+    if (!container) return;
+    container.classList.remove('chart-empty');
+    if (!window.echarts) {
+      container.innerHTML = '<div class="empty">图表库未加载</div>';
+      return;
+    }
+    const sliced = slicePoints(points || [], state.homeRange);
+    if (!sliced.length) {
+      container.classList.add('chart-empty');
+      container.innerHTML = '<div class="empty"><h3>还没有可展示的收益走势</h3><p>导入或手动添加交易后这里会显示总资产曲线。</p></div>';
+      return;
+    }
+    const tokens = chartTokens();
+    const dates = sliced.map((point) => point.date);
+    const values = sliced.map((point) => point.value);
+    const profits = sliced.map((point) => point.profit);
+    const chart = initChart(container);
+    chart.setOption({
+      animationDuration: CHART_ANIMATION,
+      grid: { left: 16, right: 18, top: 24, bottom: 34, containLabel: true },
+      tooltip: {
+        trigger: 'axis',
+        backgroundColor: tokens.tooltipBg,
+        borderColor: tokens.lineStrong,
+        padding: [8, 12],
+        textStyle: { color: tokens.text, fontSize: 12 },
+        axisPointer: { type: 'line', lineStyle: { color: tokens.lineStrong } },
+        formatter: (params) => {
+          if (!params || !params.length) return '';
+          const index = params[0].dataIndex;
+          const point = sliced[index];
+          if (!point) return '';
+          return `<div class="chart-tip">
+            <div class="chart-tip-date">${esc(point.date)}</div>
+            <div class="chart-tip-row"><span>总资产</span><b>¥${money(point.value)}</b></div>
+            <div class="chart-tip-row"><span>累计收益</span><b class="${signClass(point.profit)}">${signedYuan(point.profit)}</b></div>
+            <div class="chart-tip-row"><span>净投入</span><b>¥${money(point.net)}</b></div>
+          </div>`;
+        },
+      },
+      xAxis: {
+        type: 'category',
+        data: dates,
+        boundaryGap: false,
+        axisLine: { lineStyle: { color: tokens.lineStrong } },
+        axisTick: { show: false },
+        axisLabel: axisLabelConfig(dates),
+      },
+      yAxis: [
+        {
+          type: 'value',
+          scale: true,
+          axisLabel: { color: tokens.muted, fontSize: 10, formatter: (value) => `¥${(value / 10000).toFixed(1)}万` },
+          splitLine: { lineStyle: { color: tokens.line } },
+          axisLine: { show: false },
+        },
+        {
+          type: 'value',
+          scale: true,
+          axisLabel: { color: tokens.muted, fontSize: 10, formatter: (value) => `¥${(value / 10000).toFixed(1)}万` },
+          splitLine: { show: false },
+          axisLine: { show: false },
+        },
+      ],
+      series: [
+        {
+          name: '总资产',
+          type: 'line',
+          data: values,
+          showSymbol: false,
+          lineStyle: { width: 2.2, color: tokens.accent },
+          itemStyle: { color: tokens.accent },
+          areaStyle: {
+            color: hexA(tokens.accent, 0.08),
+          },
+        },
+        {
+          name: '累计收益',
+          type: 'line',
+          yAxisIndex: 1,
+          data: profits,
+          showSymbol: false,
+          lineStyle: { width: 1.6, color: tokens.muted, type: [6, 4] },
+          itemStyle: { color: tokens.muted },
+        },
+      ],
+    });
+  }
+
+  function paintAllocationChart(items) {
+    const container = document.getElementById('alloc-chart');
+    const legend = document.getElementById('alloc-legend');
+    if (!container) return;
+    container.classList.remove('chart-empty');
+    const holdings = (items || [])
+      .filter((item) => Number(item.holdings && item.holdings.market_value) > 0)
+      .slice()
+      .sort(
+        (left, right) =>
+          Number(right.holdings.market_value) - Number(left.holdings.market_value)
+      );
+    if (!holdings.length) {
+      container.classList.add('chart-empty');
+      container.innerHTML = '<div class="empty"><p>还没有持仓</p></div>';
+      if (legend) legend.innerHTML = '';
+      return;
+    }
+    const total = holdings.reduce((sum, item) => sum + Number(item.holdings.market_value), 0);
+    const top = holdings.slice(0, 6).map((item, index) => ({
+      name: displayName(item.name),
+      value: Number(item.holdings.market_value),
+      color: ALLOC_COLORS[index % ALLOC_COLORS.length],
+    }));
+    if (holdings.length > 6) {
+      top.push({
+        name: '其他',
+        value: holdings
+          .slice(6)
+          .reduce((sum, item) => sum + Number(item.holdings.market_value), 0),
+        color: chartTokens().muted,
+      });
+    }
+    if (!window.echarts) {
+      container.innerHTML = '<div class="empty">图表库未加载</div>';
+      return;
+    }
+    const tokens = chartTokens();
+    const chart = initChart(container);
+    chart.setOption({
+      animationDuration: CHART_ANIMATION,
+      tooltip: {
+        trigger: 'item',
+        backgroundColor: tokens.tooltipBg,
+        borderColor: tokens.lineStrong,
+        textStyle: { color: tokens.text, fontSize: 12 },
+        formatter: (param) => `${esc(param.name)}<br/><b>¥${money(param.value)}</b> · ${param.percent}%`,
+      },
+      title: {
+        text: `¥${money(total)}`,
+        subtext: '总市值',
+        left: 'center',
+        top: '38%',
+        textStyle: { color: tokens.text, fontSize: 16, fontWeight: 600 },
+        subtextStyle: { color: tokens.muted, fontSize: 11 },
+      },
+      series: [
+        {
+          type: 'pie',
+          radius: ['58%', '80%'],
+          center: ['50%', '50%'],
+          avoidLabelOverlap: true,
+          label: { show: false },
+          itemStyle: {
+            borderColor: tokens.panel,
+            borderWidth: 3,
+            borderRadius: 4,
+          },
+          data: top.map((entry) => ({
+            name: entry.name,
+            value: entry.value,
+            itemStyle: { color: entry.color },
+          })),
+        },
+      ],
+    });
+    if (legend) {
+      legend.innerHTML = top
+        .map(
+          (entry) => `<div class="alloc-item">
+            <span class="alloc-dot" style="background:${entry.color}"></span>
+            <span class="alloc-name">${esc(entry.name)}</span>
+            <span class="alloc-pct">${total ? ((entry.value / total) * 100).toFixed(1) : '0.0'}%</span>
+          </div>`
+        )
+        .join('');
+    }
+  }
+
+  function paintCalendarChart(points) {
+    const container = document.getElementById('calendar-chart');
+    if (!container) return;
+    container.classList.remove('chart-empty');
+    const data = dailyProfit(points || []);
+    if (!data.length) {
+      container.classList.add('chart-empty');
+      container.innerHTML = '<div class="empty"><p>还没有足够的交易与净值数据</p></div>';
+      return;
+    }
+    if (!window.echarts) {
+      container.innerHTML = '<div class="empty">图表库未加载</div>';
+      return;
+    }
+    const tokens = chartTokens();
+    const maxAbs = Math.max(...data.map((point) => Math.abs(point.value)), 1);
+    const range = [data[0].date, data[data.length - 1].date];
+    const chart = initChart(container);
+    chart.setOption({
+      animationDuration: CHART_ANIMATION,
+      tooltip: {
+        backgroundColor: tokens.tooltipBg,
+        borderColor: tokens.lineStrong,
+        textStyle: { color: tokens.text, fontSize: 12 },
+        formatter: (param) => {
+          const value = Number(param.value && param.value[1]) || 0;
+          return `${esc(param.value && param.value[0])}<br/><b class="${signClass(value)}">${signedYuan(value)}</b>`;
+        },
+      },
+      visualMap: {
+        min: -maxAbs,
+        max: maxAbs,
+        calculable: false,
+        orient: 'horizontal',
+        left: 'center',
+        bottom: 0,
+        itemWidth: 10,
+        itemHeight: 80,
+        textStyle: { color: tokens.muted, fontSize: 10 },
+        inRange: { color: ['#dcefe9', '#f7f6f3', '#fbe3e3'] },
+      },
+      calendar: {
+        range,
+        top: 30,
+        left: 48,
+        right: 18,
+        cellSize: ['auto', 18],
+        splitLine: { show: false },
+        itemStyle: {
+          color: tokens.panel2,
+          borderColor: tokens.panel,
+          borderWidth: 2,
+        },
+        dayLabel: { color: tokens.muted, fontSize: 10, nameMap: ['日', '一', '二', '三', '四', '五', '六'] },
+        monthLabel: { color: tokens.muted, fontSize: 10 },
+        yearLabel: { show: false },
+      },
+      series: [
+        {
+          type: 'heatmap',
+          coordinateSystem: 'calendar',
+          data: data.map((point) => [point.date, point.value]),
+        },
+      ],
+    });
+  }
+
+  function bindHomeEvents() {
+    const search = document.getElementById('fund-search');
+    if (search) {
+      search.addEventListener('input', () => {
+        state.homeQuery = search.value;
+        state.homeFunds = dashboardFunds(state.portfolio);
+        paintFundList();
+      });
+    }
+    const sort = document.getElementById('home-sort');
+    if (sort) {
+      sort.addEventListener('change', () => {
+        state.homeSort = sort.value;
+        state.homeFunds = dashboardFunds(state.portfolio);
+        paintFundList();
+      });
+    }
+  }
+
+  /* --------------------------------------------------------------- fund */
   async function loadFund(source, code) {
     const key = `${source}:${code}`;
     if (state.fundCache.has(key)) return state.fundCache.get(key);
@@ -551,14 +1622,33 @@
     return payload;
   }
 
+  async function loadFundHolding(code) {
+    try {
+      const portfolio = await loadPortfolioData();
+      if (portfolio.needsLogin) return { needsLogin: true, held: false };
+      if (portfolio.cloudMissing) return { cloudMissing: true, held: false };
+      const detail = portfolio.details && portfolio.details.get(code);
+      if (detail) return { held: true, detail };
+      return { held: false };
+    } catch (error) {
+      return { held: false, error };
+    }
+  }
+
   async function renderFund(source, code) {
     try {
-      const payload = await loadFund(source, code);
+      if (!state.importBusy) state.importResult = null;
+      const [payload, holding] = await Promise.all([
+        loadFund(source, code),
+        loadFundHolding(code),
+      ]);
       state.fund = payload;
+      state.fundHolding = holding;
+      state.portfolioCode = code;
       state.page = 1;
       paintFund();
     } catch (error) {
-      view().innerHTML = errorBox(error);
+      view().innerHTML = `<div class="page-head"><a class="back-link" href="#/home">← 返回首页</a></div>${errorBox(error)}`;
     }
   }
 
@@ -615,29 +1705,40 @@
       <button data-mode="acc" class="${state.mode === 'acc' ? 'active' : ''}" ${accDiffers ? '' : 'disabled title="该基金累计净值与单位净值相同或数据源不提供"'}>累计净值</button>`;
 
     view().innerHTML = `
-      <div class="page-head">
+      <div class="page-head detail-page-head">
         <div>
-          <h1 class="page-title">基金详情</h1>
+          <a class="back-link" href="#/home">← 返回首页</a>
+          <h1 class="page-title">${esc(name)}</h1>
           <p class="page-sub">${esc(label)} · ${esc(detail.code)}</p>
         </div>
         <div class="form-row">
           ${STATIC_MODE ? '' : `<button class="btn danger" data-action="delete-source" data-source="${esc(source)}" data-code="${esc(detail.code)}">删除本源数据</button>`}
-          <a class="btn" href="#/compare/${esc(detail.code)}">与其他数据源对比</a>
+          <button class="btn" data-action="open-compare" data-code="${esc(detail.code)}">数据源对比</button>
         </div>
       </div>
 
       <div class="card fund-head">
-        <div>
+        <div class="fund-head-main">
           <div class="fund-title-row">
-            <h1>${esc(name)}</h1>
             ${sourcePill(source, label)}
             ${statusPill(freshness)}
+            ${stats.start ? `<span class="muted-inline">${esc(stats.start)} ~ ${esc(stats.end)}</span>` : ''}
           </div>
           <div class="fund-sub">
-            <span>${esc(detail.code)}</span><span class="sep">/</span>
             <span>${esc(info.fund_type || '—')}</span><span class="sep">/</span>
             <span>${esc(info.company || '—')}</span>
+            ${info.manager ? `<span class="sep">/</span><span>经理 ${esc(info.manager)}</span>` : ''}
             ${info.full_name ? `<span class="sep">/</span><span>${esc(info.full_name)}</span>` : ''}
+          </div>
+          <div class="info-grid compact">
+            ${pins
+              .map(
+                ([key, value, mono]) => `<div class="info-item">
+                  <div class="k">${esc(key)}</div>
+                  <div class="v ${mono ? 'mono' : ''}">${esc(value)}</div>
+                </div>`
+              )
+              .join('')}
           </div>
         </div>
         <div class="latest-box">
@@ -648,54 +1749,247 @@
         </div>
       </div>
 
-      <div class="card panel">
-        <div class="info-grid">
-          ${pins
-        .map(
-          ([key, value, mono]) => `<div class="info-item">
-                <div class="k">${esc(key)}</div>
-                <div class="v ${mono ? 'mono' : ''}">${esc(value)}</div>
-              </div>`
-        )
-        .join('')}
-        </div>
-      </div>
+      <div class="detail-grid">
+        <div class="detail-left">
+          <div class="card panel">
+            <div class="toolbar">
+              <div class="seg">${rangeButtons}</div>
+              <div class="seg">${modeButtons}</div>
+              <div class="spacer"></div>
+              <a class="btn" href="${API.exportCsv(source, detail.code)}" download>导出 CSV</a>
+            </div>
+            <div id="nav-chart" class="chart"></div>
+          </div>
 
-      <div class="card panel">
-        <div class="toolbar">
-          <div class="seg">${rangeButtons}</div>
-          <div class="seg">${modeButtons}</div>
-          <div class="spacer"></div>
-          <a class="btn" href="${API.exportCsv(source, detail.code)}" download>导出 CSV</a>
+          <div class="card panel">
+            <div class="panel-head">
+              <span class="panel-title">净值明细</span>
+              <span class="panel-sub" id="table-sub"></span>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead><tr><th>日期</th><th class="num">单位净值</th><th class="num">累计净值</th><th class="num">日增长率</th></tr></thead>
+                <tbody id="nav-table-body"></tbody>
+              </table>
+            </div>
+            <div class="pagination" id="pagination"></div>
+          </div>
         </div>
-        <div id="nav-chart" class="chart"></div>
-      </div>
 
-      <div class="card panel">
-        <div class="panel-head">
-          <span class="panel-title">净值明细</span>
-          <span class="panel-sub" id="table-sub"></span>
-        </div>
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead><tr><th>日期</th><th class="num">单位净值</th><th class="num">累计净值</th><th class="num">日增长率</th></tr></thead>
-            <tbody id="nav-table-body"></tbody>
-          </table>
-        </div>
-        <div class="pagination" id="pagination"></div>
+        <aside class="detail-right">
+          ${holdingSectionHtml(state.fundHolding, detail)}
+        </aside>
       </div>`;
 
     drawNavChart();
     paintTable();
+    bindPortfolioEvents();
+    if (!STATIC_MODE) renderImportPanel();
+  }
+
+  function loginFormHtml(title, sub) {
+    return `<div class="card panel login-card">
+      <div class="panel-head">
+        <span class="panel-title">${esc(title || '登录查看持仓')}</span>
+        <span class="panel-sub">${esc(sub || '个人数据仅自己可见')}</span>
+      </div>
+      <div class="panel-body">
+        <form id="login-form" class="form-stack">
+          <input id="login-email" class="input" type="email" autocomplete="username" placeholder="邮箱">
+          <input id="login-password" class="input" type="password" autocomplete="current-password" placeholder="密码">
+          <button class="btn primary" type="submit">登录</button>
+          <div id="login-error" class="hint-line error-line"></div>
+          <div class="hint-line">账号由管理员创建；忘记密码请联系管理员重置。</div>
+        </form>
+      </div>
+    </div>`;
+  }
+
+  function holdingSectionHtml(holding, detail) {
+    if (!holding) {
+      return `<div class="card panel"><div class="empty"><h3>持仓加载中</h3></div></div>`;
+    }
+    if (holding.needsLogin) {
+      return loginFormHtml('登录查看该基金持仓', '静态站点使用 Supabase 账号');
+    }
+    if (holding.cloudMissing) {
+      return `<div class="card panel"><div class="empty"><h3>持仓功能尚未配置</h3><p>GitHub Pages 构建时未提供 SUPABASE_URL / SUPABASE_ANON_KEY。</p></div></div>`;
+    }
+    if (!holding.held) {
+      return `${portfolioEmptyHoldingHtml(detail)}
+        <div class="card panel">
+          <div class="panel-head"><span class="panel-title">基金档案</span></div>
+          <div class="info-grid two">${fundInfoItems(detail)}</div>
+        </div>`;
+    }
+
+    const data = holding.detail;
+    const h = data.holdings || {};
+    const sourceMeta =
+      state.overview && state.overview.sources
+        ? state.overview.sources.find((item) => item.name === data.source)
+        : null;
+    const sourceLabel = sourceMeta ? sourceMeta.label : data.source || '—';
+    const noNav = !h.latest_nav;
+    const costGap = (Number(h.invested) || 0) - (Number(h.redeemed) || 0) - (Number(h.market_value) || 0);
+    const nowLocal = window.FundCalc
+      ? window.FundCalc.formatTradeTime(new Date()).slice(0, 16).replace(' ', 'T')
+      : new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
+        .toISOString()
+        .slice(0, 16);
+
+    const rows = (data.transactions || [])
+      .map(
+        (tx) => `<div class="tx-row">
+          <div class="tx-main">
+            ${tx.type === 'buy' ? '<span class="pill type-buy">买入</span>' : '<span class="pill type-sell">卖出</span>'}
+            <b class="tx-amount">${money(tx.amount)}</b>
+            <span class="tx-time">${esc(tx.trade_time)}</span>
+          </div>
+          <div class="tx-sub">
+            <span>确认净值 ${tx.nav ? num(tx.nav, 4) : '—'}${tx.nav_date ? ` · ${esc(tx.nav_date)}` : ''}</span>
+            <span>份额 ${tx.shares ? `${tx.shares < 0 ? '-' : ''}${money(Math.abs(tx.shares))}` : '—'}</span>
+            <button class="link-btn danger-text" data-action="portfolio-tx-delete" data-id="${esc(tx.id)}">删除</button>
+          </div>
+        </div>`
+      )
+      .join('');
+
+    return `
+      <div class="card asset-card">
+        <div class="asset-head">
+          <div>
+            <h2>${esc(displayName(data.name))}</h2>
+            <div class="asset-sub"><span class="mono">${esc(data.code)}</span><span>·</span><span>${esc(sourceLabel)}</span></div>
+          </div>
+          <span class="pill status-ok">持有中</span>
+        </div>
+
+        <div class="asset-amount">
+          <div class="asset-label">持仓金额(元)</div>
+          <div class="asset-value">${money(h.market_value)}</div>
+        </div>
+
+        <div class="asset-metrics">
+          <div class="metric"><span>当日收益</span><b class="${signClass(h.today_profit)}">${signedMoney(h.today_profit)}</b></div>
+          <div class="metric"><span>持仓收益</span><b class="${signClass(h.profit)}">${signedMoney(h.profit)}</b></div>
+          <div class="metric"><span>收益率</span><b class="${signClass(h.profit_pct)}">${signed(h.profit_pct)}</b></div>
+        </div>
+
+        <div class="asset-info">
+          <div><span>持仓成本价</span><b>${num(h.avg_cost, 4)}</b></div>
+          <div><span>持仓份额</span><b>${money(h.shares)}</b></div>
+          <div><span>最新净值</span><b>${num(h.latest_nav, 4)}</b></div>
+          <div><span>持有天数</span><b>${int(h.holding_days)} 天</b></div>
+          <div><span>累计买入</span><b>${yuan(h.invested)}</b></div>
+          <div><span>累计卖出</span><b>${yuan(h.redeemed)}</b></div>
+          <div><span>净投入</span><b>${yuan((Number(h.invested) || 0) - (Number(h.redeemed) || 0))}</b></div>
+          <div><span>成本差额</span><b>${yuan(costGap)}</b></div>
+        </div>
+
+        <div class="note-line compact">
+          最新净值 ${num(h.latest_nav, 4)}（${esc(h.latest_date || '—')}）
+          · 已实现 ${signedYuan(h.realized)}
+          · 成本按移动加权平均计算，未计手续费
+        </div>
+
+        <div class="asset-actions">
+          ${STATIC_MODE ? '' : '<button class="btn primary" id="portfolio-import">导入支付宝截图</button>'}
+          <button class="btn" data-action="portfolio-manual">手动添加</button>
+          <button class="btn danger" data-action="portfolio-clear">清空该基金</button>
+          ${STATIC_MODE ? '' : '<input type="file" id="import-file" accept="image/*" hidden>'}
+        </div>
+      </div>
+
+      ${noNav ? `<div class="error-box" style="margin-bottom:14px">该基金还没有净值数据，暂时无法完整计算持仓。</div>` : ''}
+      <div id="import-slot"></div>
+
+      <div class="card panel">
+        <div class="panel-head">
+          <span class="panel-title">交易记录</span>
+          <span class="panel-sub">${(data.transactions || []).length} 条</span>
+        </div>
+        <div class="tx-list">
+          ${rows || '<div class="rail-empty">没有交易记录</div>'}
+        </div>
+      </div>
+
+      <div class="card panel" id="manual-card">
+        <div class="panel-head"><span class="panel-title">手动添加交易</span><span class="panel-sub">${STATIC_MODE ? '为当前基金补录交易' : '识别遗漏时可以补录'}</span></div>
+        <div class="panel-body">
+          <form class="form-row" id="tx-form">
+            <select id="tx-type" class="select"><option value="buy">买入</option><option value="sell">卖出</option></select>
+            <input id="tx-amount" class="input" type="number" min="0" step="0.01" placeholder="金额（元）">
+            <input id="tx-time" class="input" type="datetime-local" value="${esc(nowLocal)}">
+            <button class="btn primary" type="submit">添加</button>
+          </form>
+        </div>
+      </div>`;
+  }
+
+  function portfolioEmptyHoldingHtml(detail) {
+    const nowLocal = window.FundCalc
+      ? window.FundCalc.formatTradeTime(new Date()).slice(0, 16).replace(' ', 'T')
+      : new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
+        .toISOString()
+        .slice(0, 16);
+    return `<div class="card asset-card empty-holding">
+      <div class="asset-head">
+        <div>
+          <h2>${esc(displayName(detail.info && detail.info.name))}</h2>
+          <div class="asset-sub"><span class="mono">${esc(detail.code)}</span><span>·</span><span>尚未持仓</span></div>
+        </div>
+      </div>
+      <div class="empty" style="padding:24px 20px 8px">
+        <p>还没有这只基金的交易记录。可以导入支付宝截图或手动补录一笔。</p>
+      </div>
+      <div id="import-slot"></div>
+      <div class="asset-actions">
+        ${STATIC_MODE ? '' : '<button class="btn primary" id="portfolio-import">导入支付宝截图</button>'}
+        <button class="btn" data-action="portfolio-manual">手动添加</button>
+        ${STATIC_MODE ? '' : '<input type="file" id="import-file" accept="image/*" hidden>'}
+      </div>
+      <div class="card panel" id="manual-card" style="margin:0 16px 16px;background:var(--panel-2)">
+        <div class="panel-head"><span class="panel-title">手动添加交易</span></div>
+        <div class="panel-body">
+          <form class="form-row" id="tx-form">
+            <select id="tx-type" class="select"><option value="buy">买入</option><option value="sell">卖出</option></select>
+            <input id="tx-amount" class="input" type="number" min="0" step="0.01" placeholder="金额（元）">
+            <input id="tx-time" class="input" type="datetime-local" value="${esc(nowLocal)}">
+            <button class="btn primary" type="submit">添加</button>
+          </form>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  function fundInfoItems(detail) {
+    const info = detail.info || {};
+    const items = [
+      ['基金代码', detail.code],
+      ['基金类型', info.fund_type || '—'],
+      ['基金经理', info.manager || '—'],
+      ['基金公司', info.company || '—'],
+      ['成立日期', info.found_date || '—'],
+      ['资产规模', info.scale ? `${info.scale} 亿元` : '—'],
+      ['风险等级', info.risk_level ? `R${info.risk_level}` : '—'],
+      ['数据区间', detail.stats && detail.stats.start ? `${detail.stats.start} ~ ${detail.stats.end}` : '—'],
+    ];
+    return items
+      .map(
+        ([key, value]) => `<div class="info-item"><div class="k">${esc(key)}</div><div class="v">${esc(value)}</div></div>`
+      )
+      .join('');
   }
 
   function drawNavChart() {
     const container = document.getElementById('nav-chart');
     if (!container) return;
     if (!window.echarts) {
-      container.innerHTML = '<div class="empty"><h3>图表库未加载</h3><p>需要访问 CDN 才能渲染图表，数据表格仍可正常查看。</p></div>';
+      container.innerHTML = '<div class="empty"><h3>图表库未加载</h3><p>数据表格仍可正常查看。</p></div>';
       return;
     }
+    const tokens = chartTokens();
     const rows = sliceRange(state.fund.rows, state.range);
     const dates = rows.map((row) => row[0]);
     const nav = rows.map((row) => (row[1] === null ? null : Number(row[1])));
@@ -704,41 +1998,35 @@
       (row) => row[1] !== null && row[2] !== null && Number(row[1]) !== Number(row[2])
     );
     const useAcc = state.mode === 'acc' && accDiffers;
+    const color = tokens.accent;
 
-    const chart = echarts.init(container, null, { renderer: 'canvas' });
-    state.chart = chart;
+    const chart = initChart(container);
     chart.setOption({
-      animationDuration: 350,
+      animationDuration: CHART_ANIMATION,
       grid: { left: 12, right: 16, top: 18, bottom: 38, containLabel: true },
       tooltip: {
         trigger: 'axis',
-        backgroundColor: 'rgba(255,255,255,.98)',
-        borderColor: '#e5e6eb',
+        backgroundColor: tokens.tooltipBg,
+        borderColor: tokens.lineStrong,
         padding: [8, 12],
-        textStyle: { color: '#1a1a1a', fontSize: 12 },
-        axisPointer: { type: 'line', lineStyle: { color: '#d9dde3' } },
+        textStyle: { color: tokens.text, fontSize: 12 },
+        axisPointer: { type: 'line', lineStyle: { color: tokens.lineStrong } },
         formatter: (params) => {
           if (!params || !params.length) return '';
           const row = rows[params[0].dataIndex];
           if (!row) return '';
           const [date, navValue, accValue, pct] = row;
-          const line = (label, value, color) => `<div style="display:flex;gap:24px;justify-content:space-between;line-height:1.75">
-            <span><span style="display:inline-block;width:7px;height:7px;border-radius:2px;background:${color};margin-right:6px"></span>${label}</span>
-            <b style="font-family:var(--mono)">${value}</b>
-          </div>`;
-          const lines = [
-            `<div style="color:#86909c;font-size:11px;margin-bottom:5px">${esc(date)}</div>`,
-          ];
-          lines.push(line('单位净值', navValue === null || navValue === undefined ? '—' : num(navValue), SERIES_COLOR.nav));
+          const line = (label, value, tone) => `<div class="chart-tip-row"><span>${label}</span><b class="${tone || ''}">${value}</b></div>`;
+          const lines = [`<div class="chart-tip-date">${esc(date)}</div>`];
+          lines.push(line('单位净值', navValue === null || navValue === undefined ? '—' : num(navValue)));
           if (accDiffers) {
-            lines.push(line('累计净值', accValue === null || accValue === undefined ? '—' : num(accValue), SERIES_COLOR.acc));
+            lines.push(line('累计净值', accValue === null || accValue === undefined ? '—' : num(accValue)));
           }
-          const hasPct = pct !== null && pct !== undefined && pct !== '';
           lines.push(
             line(
               '日涨跌幅',
-              hasPct ? signed(pct) : '—',
-              hasPct ? (Number(pct) >= 0 ? '#f53f3f' : '#00b578') : '#86909c'
+              pct === null || pct === undefined || pct === '' ? '—' : signed(pct),
+              signClass(pct)
             )
           );
           return lines.join('');
@@ -748,7 +2036,7 @@
         type: 'category',
         data: dates,
         boundaryGap: false,
-        axisLine: { lineStyle: { color: '#e5e6eb' } },
+        axisLine: { lineStyle: { color: tokens.lineStrong } },
         axisTick: { show: false },
         axisLabel: axisLabelConfig(dates),
       },
@@ -757,15 +2045,15 @@
           type: 'value',
           scale: true,
           position: 'left',
-          axisLabel: { color: '#86909c', fontSize: 10 },
-          splitLine: { lineStyle: { color: '#f2f3f5' } },
+          axisLabel: { color: tokens.muted, fontSize: 10 },
+          splitLine: { lineStyle: { color: tokens.line } },
           axisLine: { show: false },
         },
       ],
       series: [
         useAcc
-          ? lineSeries('累计净值', acc, SERIES_COLOR.acc, true)
-          : lineSeries('单位净值', nav, SERIES_COLOR.nav, true),
+          ? lineSeries('累计净值', acc, color, true)
+          : lineSeries('单位净值', nav, color, true),
       ],
     });
   }
@@ -784,10 +2072,7 @@
       emphasis: { focus: 'series' },
       areaStyle: area
         ? {
-          color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-            { offset: 0, color: hexA(color, 0.26) },
-            { offset: 1, color: hexA(color, 0) },
-          ]),
+          color: hexA(color, 0.08),
         }
         : undefined,
     };
@@ -830,736 +2115,19 @@
       </span>`;
   }
 
-  /* --------------------------------------------------------- compare */
-  function uniqueCodes() {
-    const map = new Map();
-    for (const fund of allFunds()) {
-      if (!map.has(fund.code)) map.set(fund.code, displayName(fund.name));
+  /* ---------------------------------------------------------- portfolio */
+  function bindPortfolioEvents() {
+    const input = document.getElementById('import-file');
+    for (const id of ['portfolio-import', 'portfolio-import-2']) {
+      const button = document.getElementById(id);
+      if (button && input) button.addEventListener('click', () => input.click());
     }
-    return Array.from(map, ([code, name]) => ({ code, name })).sort((a, b) => a.code.localeCompare(b.code));
-  }
-
-  async function renderCompare(code) {
-    const codes = uniqueCodes();
-    const active = code || (codes[0] && codes[0].code) || '';
-
-    view().innerHTML = `
-      <div class="page-head">
-        <div>
-          <h1 class="page-title">数据源对比</h1>
-          <p class="page-sub">同一只基金在不同数据源下的净值走势与一致性</p>
-        </div>
-      </div>
-      <div class="card panel">
-        <div class="panel-body">
-          <form class="compare-form" id="compare-form">
-            <input id="compare-code" list="compare-codes" value="${esc(active)}" placeholder="输入 6 位基金代码" autocomplete="off" spellcheck="false">
-            <datalist id="compare-codes">
-              ${codes.map((item) => `<option value="${esc(item.code)}">${esc(item.name)}</option>`).join('')}
-            </datalist>
-            <button class="btn primary" type="submit">对比</button>
-            <span class="panel-sub">收益率以各源自身最早净值为基准</span>
-          </form>
-        </div>
-      </div>
-      <div id="compare-body"></div>`;
-
-    const form = document.getElementById('compare-form');
-    if (form) {
-      form.addEventListener('submit', (event) => {
-        event.preventDefault();
-        const value = (document.getElementById('compare-code').value || '').trim();
-        if (!/^\d{6}$/.test(value)) {
-          document.getElementById('compare-body').innerHTML = '<div class="error-box">请输入 6 位数字基金代码</div>';
-          return;
-        }
-        location.hash = `#/compare/${value}`;
+    if (input) {
+      input.addEventListener('change', () => {
+        importScreenshot(input.files && input.files[0]);
+        input.value = '';
       });
     }
-
-    if (!active) {
-      document.getElementById('compare-body').innerHTML =
-        '<div class="card"><div class="empty"><h3>还没有可对比的数据</h3><p>先同步至少一个数据源。</p></div></div>';
-      return;
-    }
-
-    await loadCompare(active);
-  }
-
-  async function loadCompare(code) {
-    const body = document.getElementById('compare-body');
-    if (!body) return;
-    body.innerHTML = '<div class="loading">加载中…</div>';
-    try {
-      const data = await api(API.compare(code));
-      if (!data.sources.length) {
-        body.innerHTML = `<div class="card"><div class="empty"><h3>没有 ${esc(code)} 的数据</h3><p>该代码尚未在任何数据源中同步。</p></div></div>`;
-        return;
-      }
-      paintCompare(data);
-    } catch (error) {
-      body.innerHTML = errorBox(error);
-    }
-  }
-
-  function paintCompare(data) {
-    const body = document.getElementById('compare-body');
-    const sourceSeries = data.sources.map((item) => {
-      const map = new Map(item.rows.map(([date, nav]) => [date, Number(nav)]));
-      const base = Number(item.rows[0][1]);
-      return { ...item, map, base };
-    });
-
-    const union = Array.from(
-      new Set(sourceSeries.flatMap((item) => item.rows.map((row) => row[0])))
-    ).sort();
-
-    const charts = sourceSeries.map((item) => ({
-      name: item.label,
-      source: item.source,
-      isBaseline: item.source === data.baseline,
-      data: union.map((date) => {
-        const value = item.map.get(date);
-        return value !== undefined && item.base ? (value / item.base - 1) * 100 : null;
-      }),
-      color: SOURCE_COLOR[item.source] || '#1677ff',
-      dash: { eastmoney: 'solid', danjuan: [8, 5], sina: [3, 4] }[item.source] || 'solid',
-    }));
-
-    const deviations = sourceSeries
-      .map((item) => (item.vs_baseline ? item.vs_baseline.max_diff_pct : null))
-      .filter((value) => value !== null && value !== undefined);
-    const maxDeviation = deviations.length ? Math.max(...deviations) : null;
-    const consistency =
-      maxDeviation === null
-        ? '仅一个数据源'
-        : maxDeviation <= 0.1
-          ? `数据一致（最大偏差 ${maxDeviation.toFixed(3)}%）`
-          : `存在差异（最大偏差 ${maxDeviation.toFixed(3)}%）`;
-
-    const statsRows = sourceSeries
-      .map((item) => {
-        const vs = item.vs_baseline;
-        const diff =
-          vs && vs.max_diff_pct !== null && vs.max_diff_pct !== undefined
-            ? `${vs.max_diff_pct.toFixed(3)}% <span class="muted">(${esc(vs.max_diff_date || '')})</span>`
-            : '基准';
-        return `<tr>
-          <td>${sourcePill(item.source, item.label)}</td>
-          <td>${esc(displayName(item.name))}</td>
-          <td class="num">${int(item.stats.count)}</td>
-          <td class="num">${esc(item.stats.start)}</td>
-          <td class="num">${esc(item.stats.end)}</td>
-          <td class="num">${num(item.stats.latest_nav)}</td>
-          <td class="num">${diff}</td>
-        </tr>`;
-      })
-      .join('');
-
-    body.innerHTML = `
-      <div class="card panel">
-        <div class="panel-head">
-          <span class="panel-title">${esc(data.code)} 累计收益率对比</span>
-          <span class="panel-sub">${union.length} 个交易日</span>
-          <div class="panel-actions">
-            <span class="pill ${maxDeviation !== null && maxDeviation <= 0.1 ? 'status-ok' : 'status-待更新'}">${esc(consistency)}</span>
-          </div>
-        </div>
-        <div class="toolbar">
-          <div class="legend-list">
-            ${sourceSeries
-        .map(
-          (item) =>
-            `<span><i class="dot ${esc(item.source)}" style="display:inline-block"></i>${esc(item.label)}</span>`
-        )
-        .join('')}
-          </div>
-        </div>
-        <div id="compare-chart" class="chart"></div>
-        <div class="note-line">偏差 = 与基准源（${esc(data.baseline || '—')}）在共同交易日上的最大相对差异，单位净值四舍五入等正常误差一般在 0.1% 内。</div>
-      </div>
-
-      <div class="card panel">
-        <div class="panel-head"><span class="panel-title">数据源统计</span></div>
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead><tr><th>数据源</th><th>名称</th><th class="num">记录数</th><th class="num">起始</th><th class="num">最新</th><th class="num">最新净值</th><th class="num">相对基准最大偏差</th></tr></thead>
-            <tbody>${statsRows}</tbody>
-          </table>
-        </div>
-      </div>`;
-
-    drawCompareChart(charts, union);
-  }
-
-  function drawCompareChart(charts, dates) {
-    const container = document.getElementById('compare-chart');
-    if (!container) return;
-    if (!window.echarts) {
-      container.innerHTML = '<div class="empty">图表库未加载，无法渲染对比曲线。</div>';
-      return;
-    }
-    const chart = echarts.init(container, null, { renderer: 'canvas' });
-    state.chart = chart;
-    const longRange = dates.length > 240;
-    chart.setOption({
-      animationDuration: 350,
-      grid: { left: 12, right: 20, top: 24, bottom: longRange ? 62 : 42, containLabel: true },
-      tooltip: {
-        trigger: 'axis',
-        backgroundColor: 'rgba(255,255,255,.98)',
-        borderColor: '#e5e6eb',
-        textStyle: { color: '#1a1a1a', fontSize: 12 },
-        formatter: (params) => {
-          if (!params || !params.length) return '';
-          const lines = [
-            `<div style="color:#86909c;font-size:11px;margin-bottom:5px">${esc(params[0].axisValue)}</div>`,
-          ];
-          for (const item of params) {
-            if (item.value === null || item.value === undefined) continue;
-            lines.push(
-              `<div style="display:flex;gap:16px;justify-content:space-between;line-height:1.7">
-                <span><span style="display:inline-block;width:7px;height:7px;border-radius:2px;background:${item.color};margin-right:6px"></span>${esc(item.seriesName)}</span>
-                <b style="font-family:var(--mono)">${signed(item.value)}</b>
-              </div>`
-            );
-          }
-          return lines.join('');
-        },
-      },
-      xAxis: {
-        type: 'category',
-        data: dates,
-        boundaryGap: false,
-        axisLine: { lineStyle: { color: '#e5e6eb' } },
-        axisTick: { show: false },
-        axisLabel: axisLabelConfig(dates),
-      },
-      yAxis: [{
-        type: 'value',
-        scale: true,
-        axisLabel: { color: '#86909c', fontSize: 10, formatter: '{value}%' },
-        splitLine: { lineStyle: { color: '#f2f3f5' } },
-        axisLine: { show: false },
-      }],
-      dataZoom: [
-        { type: 'inside', throttle: 50 },
-        ...(longRange
-          ? [{
-            type: 'slider',
-            height: 16,
-            bottom: 8,
-            borderColor: 'transparent',
-            backgroundColor: '#f5f6f8',
-            fillerColor: 'rgba(22,119,255,.15)',
-            handleStyle: { color: '#1677ff' },
-            textStyle: { color: '#86909c', fontSize: 10 },
-          }]
-          : []),
-      ],
-      series: charts.map((item) => ({
-        name: item.name,
-        type: 'line',
-        data: item.data,
-        showSymbol: false,
-        connectNulls: false,
-        // 基准源画成半透明粗线铺底，其余源用虚线叠在上面，重合时也能看清
-        z: item.isBaseline ? 1 : 5,
-        lineStyle: {
-          width: item.isBaseline ? 2.4 : 1.5,
-          type: item.dash,
-          color: item.color,
-          opacity: item.isBaseline ? 0.45 : 1,
-        },
-        itemStyle: { color: item.color },
-        emphasis: { focus: 'series', lineStyle: { width: 3, opacity: 1 } },
-      })),
-    });
-  }
-
-  /* ---------------------------------------------------------- status */
-  async function renderStatus() {
-    let data;
-    try {
-      data = await api(API.status);
-    } catch (error) {
-      view().innerHTML = errorBox(error);
-      return;
-    }
-
-    const sections = data.sources
-      .map((source) => {
-        if (!source.available) {
-          return `<div class="card panel">
-            <div class="panel-head"><span class="panel-title">${esc(source.label)}</span><span class="panel-sub">暂无本地数据</span></div>
-            <div class="empty"><p>运行同步命令后这里会显示进度。</p><code>python -m fund_fetcher sync --codes 000001 --sources ${esc(source.name)}</code></div>
-          </div>`;
-        }
-        const rows = source.states.length
-          ? source.states
-            .map(
-              (item) => `<tr>
-                  <td class="num muted">${esc(item.code)}</td>
-                  <td>${esc(displayName(item.name))}</td>
-                  <td class="num">${esc(item.latest_date || '—')}</td>
-                  <td class="num">${int(item.row_count)}</td>
-                  <td>${statusPill(item.status)}</td>
-                  <td class="num muted">${esc(shortTime(item.last_sync_at))}</td>
-                  <td class="muted">${esc(item.pending_note || item.last_error || '')}</td>
-                </tr>`
-            )
-            .join('')
-          : '<tr><td colspan="7" class="muted">还没有同步记录</td></tr>';
-        return `<div class="card panel">
-          <div class="panel-head">
-            <span class="panel-title">${esc(source.label)}</span>
-            <span class="panel-sub">${source.states.length} 只基金</span>
-          </div>
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead><tr><th class="num">代码</th><th>名称</th><th class="num">最新净值日</th><th class="num">条数</th><th>状态</th><th class="num">上次同步</th><th>备注</th></tr></thead>
-              <tbody>${rows}</tbody>
-            </table>
-          </div>
-        </div>`;
-      })
-      .join('');
-
-    const logs = [];
-    for (const source of data.sources) {
-      for (const log of source.logs || []) {
-        logs.push({ ...log, source: source.name, label: source.label });
-      }
-    }
-    logs.sort((a, b) => String(b.finished_at).localeCompare(String(a.finished_at)));
-
-    const logRows = logs.length
-      ? logs
-        .slice(0, 40)
-        .map(
-          (log) => `<tr>
-              <td>${sourcePill(log.source, log.label)}</td>
-              <td class="num muted">${esc(log.code)}</td>
-              <td>${esc(log.mode === 'full' ? '全量' : '增量')}</td>
-              <td class="num">${esc(shortTime(log.finished_at))}</td>
-              <td class="num">${int(log.fetched)} / ${int(log.inserted)} / ${int(log.updated)}</td>
-              <td>${log.status === 'ok' ? '<span class="pill status-ok">成功</span>' : '<span class="pill status-失败">失败</span>'}</td>
-              <td class="muted">${esc(log.message || '')}</td>
-            </tr>`
-        )
-        .join('')
-      : '<tr><td colspan="7" class="muted">还没有任务日志</td></tr>';
-
-    view().innerHTML = `
-      <div class="page-head">
-        <div>
-          <h1 class="page-title">同步状态</h1>
-          <p class="page-sub">预期最新交易日 ${esc(data.expected_date)}（20:00 前按上一交易日计算，未内置节假日表）</p>
-        </div>
-        <a class="btn" href="#/overview">返回概览</a>
-      </div>
-      ${sections}
-      <div class="card panel">
-        <div class="panel-head"><span class="panel-title">最近任务日志</span><span class="panel-sub">拉取 / 新增 / 更新</span></div>
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead><tr><th>数据源</th><th class="num">代码</th><th>模式</th><th class="num">完成时间</th><th class="num">拉取/新增/更新</th><th>结果</th><th>消息</th></tr></thead>
-            <tbody>${logRows}</tbody>
-          </table>
-        </div>
-      </div>`;
-  }
-
-  function formatSize(bytes) {
-    const value = Number(bytes) || 0;
-    if (value <= 0) return '—';
-    if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
-    return `${(value / 1024 / 1024).toFixed(1)} MB`;
-  }
-
-  /* -------------------------------------------------------- portfolio */
-  async function renderPortfolio(code) {
-    if (STATIC_MODE) return renderStaticPortfolio(code);
-    let list;
-    try {
-      list = await api(API.portfolio);
-    } catch (error) {
-      view().innerHTML = errorBox(error);
-      return;
-    }
-    state.portfolio = list;
-    const root = view();
-
-    if (!list.items.length) {
-      paintEmptyPortfolio();
-      return;
-    }
-
-    const selected = code || state.portfolioCode || list.items[0].code;
-    state.portfolioCode = selected;
-    let detail;
-    try {
-      detail = await api(API.portfolioDetail(selected));
-    } catch (error) {
-      root.innerHTML = errorBox(error);
-      return;
-    }
-    state.portfolioDetail = detail;
-    paintPortfolio(detail, list);
-  }
-
-  function paintEmptyPortfolio() {
-    const importHead = STATIC_MODE
-      ? ''
-      : '<button class="btn primary" id="portfolio-import">导入支付宝截图</button>';
-    const importPanel = STATIC_MODE
-      ? ''
-      : `<div id="import-slot"></div>
-        <div class="card"><div class="empty">
-          <h3>还没有交易记录</h3>
-          <p>在支付宝「基金 → 交易记录」页截长图上传，识别买入/卖出后自动计算；也可以先在下方手动添加一笔。</p>
-          <input type="file" id="import-file" accept="image/*" hidden>
-          <button class="btn primary" id="portfolio-import-2">选择截图</button>
-        </div></div>`;
-    view().innerHTML = `
-      <div class="page-head">
-        <div>
-          <h1 class="page-title">持仓</h1>
-          <p class="page-sub">${STATIC_MODE ? '手动录入买入 / 卖出，自动计算持仓成本与收益' : '导入支付宝交易截图，自动计算持仓成本与收益'}</p>
-        </div>
-        ${importHead ? `<div class="form-row">${importHead}</div>` : ''}
-      </div>
-      ${importPanel}
-      ${STATIC_MODE && state.authEmail ? `<div class="hint-line" style="margin-bottom:12px">已登录：${esc(state.authEmail)} <button class="link" data-action="logout" style="margin-left:8px">退出登录</button></div>` : ''}
-      <div class="card panel">
-        <div class="panel-head"><span class="panel-title">手动添加交易</span><span class="panel-sub">${STATIC_MODE ? '输入基金代码和交易信息' : '识别不全时可以手工补录'}</span></div>
-        <div class="panel-body">
-          <form class="form-row" id="tx-form">
-            <input id="tx-code" class="input" maxlength="6" inputmode="numeric" placeholder="基金代码">
-            <select id="tx-type" class="select"><option value="buy">买入</option><option value="sell">卖出</option></select>
-            <input id="tx-amount" class="input" type="number" min="0" step="0.01" placeholder="金额（元）">
-            <input id="tx-time" class="input" type="datetime-local">
-            <button class="btn primary" type="submit">添加</button>
-          </form>
-          <div class="hint-line">需要先确定是哪只基金：输入 6 位基金代码；代码需要已同步净值，否则只能保存交易、无法计算持仓。</div>
-        </div>
-      </div>`;
-    bindPortfolioEvents();
-    if (!STATIC_MODE) renderImportPanel();
-  }
-
-  function paintLogin(message = '') {
-    view().innerHTML = `
-      <div class="page-head">
-        <div>
-          <h1 class="page-title">持仓</h1>
-          <p class="page-sub">登录后查看和管理个人持仓</p>
-        </div>
-      </div>
-      <div class="card panel" style="max-width:460px;margin:0 auto">
-        <div class="panel-head">
-          <span class="panel-title">邮箱登录</span>
-          <span class="panel-sub">个人数据仅自己可见</span>
-        </div>
-        <div class="panel-body">
-          <form id="login-form" class="form-row" style="flex-direction:column;align-items:stretch">
-            <input id="login-email" class="input" type="email" autocomplete="username" placeholder="邮箱">
-            <input id="login-password" class="input" type="password" autocomplete="current-password" placeholder="密码">
-            <button class="btn primary" type="submit">登录</button>
-            <div id="login-error" class="hint-line" style="color:var(--danger)">${esc(message)}</div>
-            <div class="hint-line">账号由管理员创建；忘记密码请联系管理员重置。</div>
-          </form>
-        </div>
-      </div>`;
-    const form = document.getElementById('login-form');
-    if (!form) return;
-    form.addEventListener('submit', async (event) => {
-      event.preventDefault();
-      const email = (document.getElementById('login-email').value || '').trim();
-      const password = document.getElementById('login-password').value || '';
-      const errorNode = document.getElementById('login-error');
-      if (errorNode) errorNode.textContent = '';
-      if (!email || !password) {
-        if (errorNode) errorNode.textContent = '请输入邮箱和密码';
-        return;
-      }
-      const button = form.querySelector('button[type="submit"]');
-      if (button) button.disabled = true;
-      try {
-        if (!window.FundCloud || !window.FundCloud.isConfigured()) {
-          throw new Error('当前站点未配置 Supabase');
-        }
-        await window.FundCloud.signIn(email, password);
-        await renderPortfolio('');
-      } catch (error) {
-        if (errorNode) errorNode.textContent = error.message || '登录失败';
-      } finally {
-        if (button) button.disabled = false;
-      }
-    });
-  }
-
-  async function loadManifest() {
-    if (state.manifest) return state.manifest;
-    state.manifest = await api(API.manifest);
-    return state.manifest;
-  }
-
-  async function loadStaticNav(code, manifest) {
-    const item = (manifest.funds || []).find((fund) => fund.code === code);
-    if (!item || !item.source) {
-      return { source: null, name: null, series: [] };
-    }
-    const key = `${item.source}:${code}`;
-    if (!state.navCache.has(key)) {
-      state.navCache.set(key, api(API.nav(item.source, code)));
-    }
-    const payload = await state.navCache.get(key);
-    return {
-      source: item.source,
-      name: item.name,
-      series: (payload.rows || [])
-        .filter((row) => row[1] !== null && row[1] !== undefined)
-        .map((row) => [row[0], Number(row[1])]),
-    };
-  }
-
-  async function renderStaticPortfolio(code) {
-    if (!window.FundCloud || !window.FundCloud.isConfigured()) {
-      view().innerHTML = `
-        <div class="page-head"><div><h1 class="page-title">持仓</h1></div></div>
-        <div class="card"><div class="empty">
-          <h3>持仓功能尚未配置</h3>
-          <p>GitHub Pages 构建时未提供 SUPABASE_URL / SUPABASE_ANON_KEY。</p>
-        </div></div>`;
-      return;
-    }
-
-    let session;
-    try {
-      session = await window.FundCloud.getSession();
-    } catch (error) {
-      view().innerHTML = errorBox(error);
-      return;
-    }
-    if (!session) {
-      paintLogin();
-      return;
-    }
-    state.authEmail = (session.user && session.user.email) || '';
-
-    try {
-      const transactions = await window.FundCloud.listTransactions();
-      const groups = new Map();
-      for (const tx of transactions) {
-        if (!groups.has(tx.code)) groups.set(tx.code, []);
-        groups.get(tx.code).push(tx);
-      }
-      const manifest = await loadManifest();
-      const items = [];
-      for (const [fundCode, rows] of groups) {
-        const navInfo = await loadStaticNav(fundCode, manifest);
-        const holdings = window.FundCalc.computeHoldings(rows, navInfo.series);
-        const summary = { ...holdings };
-        delete summary.detail;
-        items.push({
-          code: fundCode,
-          name: navInfo.name,
-          source: navInfo.source,
-          transactions: rows.length,
-          holdings: summary,
-        });
-      }
-      items.sort(
-        (left, right) =>
-          (right.holdings.market_value || 0) - (left.holdings.market_value || 0)
-      );
-      const list = { items };
-      state.portfolio = list;
-      if (!items.length) {
-        paintEmptyPortfolio();
-        return;
-      }
-
-      const requested =
-        code && groups.has(code)
-          ? code
-          : state.portfolioCode && groups.has(state.portfolioCode)
-            ? state.portfolioCode
-            : items[0].code;
-      const selected = requested;
-      state.portfolioCode = selected;
-      const rows = groups.get(selected);
-      const navInfo = await loadStaticNav(selected, manifest);
-      const holdings = window.FundCalc.computeHoldings(rows, navInfo.series);
-      const byId = new Map(
-        (holdings.detail || [])
-          .filter((row) => row.id !== null && row.id !== undefined)
-          .map((row) => [String(row.id), row])
-      );
-      const detailHoldings = { ...holdings };
-      delete detailHoldings.detail;
-      const enriched = rows.map((tx) => {
-        const extra = byId.get(String(tx.id)) || {};
-        return {
-          ...tx,
-          trade_time: window.FundCalc.formatTradeTime(tx.trade_time),
-          nav_date: extra.nav_date,
-          nav: extra.nav,
-          shares: extra.shares,
-        };
-      });
-      paintPortfolio(
-        {
-          code: selected,
-          name: navInfo.name,
-          source: navInfo.source,
-          holdings: detailHoldings,
-          transactions: enriched,
-        },
-        list
-      );
-    } catch (error) {
-      view().innerHTML = errorBox(error);
-    }
-  }
-
-  function paintPortfolio(detail, list) {
-    const holdings = detail.holdings;
-    const sourceMeta =
-      state.overview && state.overview.sources
-        ? state.overview.sources.find((item) => item.name === detail.source)
-        : null;
-    const sourceLabel = sourceMeta ? sourceMeta.label : detail.source || '—';
-    const noNav = !holdings.latest_nav;
-    const showImport = !STATIC_MODE;
-    const nowLocal = window.FundCalc
-      ? window.FundCalc.formatTradeTime(new Date()).slice(0, 16).replace(' ', 'T')
-      : new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
-        .toISOString()
-        .slice(0, 16);
-
-    const chips = list.items
-      .map(
-        (item) => `<a class="chip ${item.code === detail.code ? 'active' : ''}" href="#/portfolio/${esc(item.code)}">
-          <span class="dot"></span>${esc(item.code)} ${esc(displayName(item.name))}
-        </a>`
-      )
-      .join('');
-
-    const costGap = holdings.invested - holdings.redeemed - holdings.market_value;
-
-    const rows = detail.transactions
-      .map(
-        (tx) => `<tr>
-          <td>${esc(tx.trade_time)}</td>
-          <td>${tx.type === 'buy' ? '<span class="pill type-buy">买入</span>' : '<span class="pill type-sell">卖出</span>'}</td>
-          <td class="num">${money(tx.amount)}</td>
-          <td class="num muted">${tx.nav ? `${num(tx.nav, 4)}<div class="muted-inline">${esc(tx.nav_date || '')}</div>` : '—'}</td>
-          <td class="num">${tx.shares ? `${tx.shares < 0 ? '-' : ''}${money(Math.abs(tx.shares))}` : '—'}</td>
-          <td><button class="btn danger" data-action="portfolio-tx-delete" data-id="${esc(tx.id)}">删除</button></td>
-        </tr>`
-      )
-      .join('');
-
-    view().innerHTML = `
-      <div class="page-head">
-        <div>
-          <h1 class="page-title">持仓</h1>
-          <p class="page-sub">净值来源 ${esc(sourceLabel)} · 最新 ${esc(holdings.latest_date || '—')}</p>
-        </div>
-        ${STATIC_MODE
-          ? `<div class="form-row"><span class="muted-inline">${esc(state.authEmail || '已登录')}</span><button class="btn" data-action="logout">退出登录</button></div>`
-          : `<a class="link" href="#/config" style="font-size:13px;color:var(--accent)">切换数据源</a>`}
-      </div>
-
-      ${list.items.length > 1 ? `<div class="source-chips" style="margin-bottom:14px">${chips}</div>` : ''}
-      ${showImport ? '<div id="import-slot"></div>' : ''}
-
-      ${noNav ? `<div class="error-box" style="margin-bottom:14px">该基金还没有净值数据，暂时无法计算持仓。${STATIC_MODE ? '请先把代码加入基金池并等待同步。' : '请先在「配置」页同步。'}</div>` : ''}
-
-      <div class="card asset-card">
-        <div class="asset-head">
-          <div>
-            <h2>${esc(displayName(detail.name))}</h2>
-            <div class="asset-sub"><span>${esc(detail.code)}</span><span>·</span><span>${esc(sourceLabel)}</span></div>
-          </div>
-          ${detail.source ? `<a class="link" href="#/fund/${esc(detail.source)}/${esc(detail.code)}">详情</a>` : ''}
-        </div>
-
-        <div class="asset-amount">
-          <div class="asset-label">金额(元)</div>
-          <div class="asset-value">${money(holdings.market_value)}</div>
-        </div>
-
-        <div class="asset-metrics">
-          <div class="metric">
-            <span>当日收益(元)</span>
-            <b class="${signClass(holdings.today_profit)}">${signedMoney(holdings.today_profit)}</b>
-          </div>
-          <div class="metric">
-            <span>持仓收益(元)</span>
-            <b class="${signClass(holdings.profit)}">${signedMoney(holdings.profit)}</b>
-          </div>
-          <div class="metric">
-            <span>持仓收益率</span>
-            <b class="${signClass(holdings.profit_pct)}">${signed(holdings.profit_pct)}</b>
-          </div>
-        </div>
-
-        <div class="asset-info">
-          <div><span>持仓成本价</span><b>${num(holdings.avg_cost, 4)}</b></div>
-          <div><span>持仓份额</span><b>${money(holdings.shares)}</b></div>
-          <div><span>最新净值</span><b>${num(holdings.latest_nav, 4)}</b></div>
-          <div><span>持有天数</span><b>${int(holdings.holding_days)} 天</b></div>
-          <div><span>累计买入</span><b>${yuan(holdings.invested)}</b></div>
-          <div><span>累计卖出</span><b>${yuan(holdings.redeemed)}</b></div>
-          <div><span>净投入</span><b>${yuan(holdings.invested - holdings.redeemed)}</b></div>
-          <div><span>成本差额</span><b>${yuan(costGap)}</b></div>
-        </div>
-
-        <div class="note-line" style="padding:0 22px 12px">
-          最新净值 ${num(holdings.latest_nav, 4)}（${esc(holdings.latest_date || '—')}）
-          · 已实现收益 ${signedYuan(holdings.realized)}
-          · 成本按移动加权平均计算，未计手续费
-          · 「成本差额」= 净投入 − 当前持仓金额
-        </div>
-
-        <div class="asset-actions">
-          ${showImport ? '<button class="btn primary" id="portfolio-import">导入支付宝截图</button>' : ''}
-          <button class="btn" data-action="portfolio-manual">手动添加</button>
-          <button class="btn danger" data-action="portfolio-clear">清空该基金</button>
-          ${showImport ? '<input type="file" id="import-file" accept="image/*" hidden>' : ''}
-        </div>
-      </div>
-
-      <div class="card panel">
-        <div class="panel-head">
-          <span class="panel-title">交易记录</span>
-          <span class="panel-sub">${detail.transactions.length} 条 · 交易关闭 / 已撤销的不计入持仓</span>
-        </div>
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead><tr><th>时间</th><th>类型</th><th class="num">金额（元）</th><th class="num">确认净值</th><th class="num">份额</th><th>操作</th></tr></thead>
-            <tbody>${rows || '<tr><td colspan="6" class="muted">没有交易记录</td></tr>'}</tbody>
-          </table>
-        </div>
-      </div>
-
-      <div class="card panel" id="manual-card">
-        <div class="panel-head"><span class="panel-title">手动添加交易</span><span class="panel-sub">${STATIC_MODE ? '为当前基金补录交易' : '识别遗漏时可以补录'}</span></div>
-        <div class="panel-body">
-          <form class="form-row" id="tx-form">
-            <select id="tx-type" class="select"><option value="buy">买入</option><option value="sell">卖出</option></select>
-            <input id="tx-amount" class="input" type="number" min="0" step="0.01" placeholder="金额（元）">
-            <input id="tx-time" class="input" type="datetime-local" value="${esc(nowLocal)}">
-            <button class="btn primary" type="submit">添加</button>
-          </form>
-        </div>
-      </div>`;
-
-    bindPortfolioEvents();
-    if (showImport) renderImportPanel();
   }
 
   function renderImportPanel() {
@@ -1626,22 +2194,6 @@
       </div>`;
   }
 
-  function bindPortfolioEvents() {
-    const input = document.getElementById('import-file');
-    for (const id of ['portfolio-import', 'portfolio-import-2']) {
-      const button = document.getElementById(id);
-      if (button && input) button.addEventListener('click', () => input.click());
-    }
-    if (input) {
-      input.addEventListener('change', () => {
-        importScreenshot(input.files && input.files[0]);
-        input.value = '';
-      });
-    }
-    const form = document.getElementById('tx-form');
-    if (form) form.addEventListener('submit', addManualTransaction);
-  }
-
   async function importScreenshot(file) {
     if (!file) return;
     state.importBusy = true;
@@ -1705,7 +2257,7 @@
       );
       state.importResult = null;
       state.portfolioCode = code;
-      await renderPortfolio(code);
+      await reloadFundView();
     } catch (error) {
       toast(error.message, 'error');
     }
@@ -1714,8 +2266,8 @@
   async function addManualTransaction(event) {
     event.preventDefault();
     const codeInput = document.getElementById('tx-code');
-    const code = (state.portfolioCode || (codeInput && codeInput.value) || '').trim();
-    if (!/^\d{6}$/.test(code)) {
+    const desiredCode = (state.portfolioCode || (codeInput && codeInput.value) || '').trim();
+    if (!/^\d{6}$/.test(desiredCode)) {
       toast('请输入 6 位基金代码', 'error');
       return;
     }
@@ -1733,14 +2285,14 @@
     try {
       let result;
       if (STATIC_MODE) {
-        result = await window.FundCloud.addTransactions(code, [
+        result = await window.FundCloud.addTransactions(desiredCode, [
           { type, amount, trade_time: tradeTime, status: 'ok', source: 'manual' },
         ]);
       } else {
         result = await request(API.portfolioTransactions, {
           method: 'POST',
           body: JSON.stringify({
-            code,
+            code: desiredCode,
             transactions: [
               { type, amount, trade_time: tradeTime, status: 'ok', source: 'manual' },
             ],
@@ -1748,8 +2300,8 @@
         });
       }
       toast(result.saved ? '已添加交易' : '该交易已存在', result.saved ? 'success' : 'info');
-      state.portfolioCode = code;
-      await renderPortfolio(code);
+      state.portfolioCode = desiredCode;
+      await reloadFundView();
     } catch (error) {
       toast(error.message, 'error');
     }
@@ -1761,7 +2313,7 @@
       if (STATIC_MODE) await window.FundCloud.deleteTransaction(id);
       else await request(API.portfolioTx(id), { method: 'DELETE' });
       toast('已删除', 'success');
-      await renderPortfolio(state.portfolioCode);
+      await reloadFundView();
     } catch (error) {
       toast(error.message, 'error');
     }
@@ -1776,39 +2328,399 @@
       else await request(API.portfolioClear(code), { method: 'DELETE' });
       state.portfolioCode = '';
       toast('已清空', 'success');
-      await renderPortfolio('');
+      await reloadFundView();
     } catch (error) {
       toast(error.message, 'error');
     }
   }
 
-  /* ---------------------------------------------------------- config */
-  async function renderConfig() {
-    let data;
-    try {
-      data = await api(API.config);
-    } catch (error) {
-      view().innerHTML = errorBox(error);
+  async function reloadFundView() {
+    state.portfolio = null;
+    state.homeTrend = null;
+    state.importResult = null;
+    const here = currentRoute();
+    if (here.name === 'fund' && here.parts[1] && here.parts[2]) {
+      await renderFund(here.parts[1], here.parts[2]);
+    } else {
+      await route();
+    }
+  }
+
+  /* ------------------------------------------------------------- compare */
+  function uniqueCodes() {
+    const map = new Map();
+    for (const fund of allFunds()) {
+      if (!map.has(fund.code)) map.set(fund.code, displayName(fund.name));
+    }
+    for (const code of poolCodes()) {
+      if (!map.has(code)) map.set(code, code);
+    }
+    for (const item of (state.portfolio && state.portfolio.items) || []) {
+      if (!map.has(item.code) && item.name) map.set(item.code, displayName(item.name));
+    }
+    return Array.from(map, ([code, name]) => ({ code, name })).sort((a, b) => a.code.localeCompare(b.code));
+  }
+
+  async function renderCompareTab(root) {
+    const codes = uniqueCodes();
+    const active = state.settingsCompareCode || (codes[0] && codes[0].code) || '';
+
+    root.innerHTML = `
+      <div class="settings-section">
+        <form class="compare-form" id="compare-form">
+          <input id="compare-code" list="compare-codes" value="${esc(active)}" placeholder="输入 6 位基金代码" autocomplete="off" spellcheck="false">
+          <datalist id="compare-codes">
+            ${codes.map((item) => `<option value="${esc(item.code)}">${esc(item.name)}</option>`).join('')}
+          </datalist>
+          <button class="btn primary" type="submit">对比</button>
+          <span class="panel-sub">收益率以各源自身最早净值为基准</span>
+        </form>
+      </div>
+      <div id="compare-body"></div>`;
+
+    if (!active) {
+      document.getElementById('compare-body').innerHTML =
+        '<div class="empty"><h3>还没有可对比的数据</h3><p>先同步至少一个数据源。</p></div>';
       return;
     }
-    state.config = data;
-    if (!state.poolDirty) state.pool = data.funds.slice();
-    if (!state.overview) await refreshOverview();
+    state.settingsCompareCode = active;
+    await loadCompare(active);
+  }
 
-    const storageRows =
-      data.storage
+  async function loadCompare(code) {
+    const body = document.getElementById('compare-body');
+    if (!body) return;
+    body.innerHTML = '<div class="loading">加载中…</div>';
+    try {
+      const data = await api(API.compare(code));
+      if (!data.sources.length) {
+        body.innerHTML = `<div class="empty"><h3>没有 ${esc(code)} 的数据</h3><p>该代码尚未在任何数据源中同步。</p></div>`;
+        return;
+      }
+      paintCompare(data);
+    } catch (error) {
+      body.innerHTML = errorBox(error);
+    }
+  }
+
+  function paintCompare(data) {
+    const body = document.getElementById('compare-body');
+    if (!body) return;
+    const sourceSeries = data.sources.map((item) => {
+      const map = new Map(item.rows.map(([date, nav]) => [date, Number(nav)]));
+      const base = Number(item.rows[0][1]);
+      return { ...item, map, base };
+    });
+
+    const union = Array.from(
+      new Set(sourceSeries.flatMap((item) => item.rows.map((row) => row[0])))
+    ).sort();
+
+    const charts = sourceSeries.map((item) => ({
+      name: item.label,
+      source: item.source,
+      isBaseline: item.source === data.baseline,
+      data: union.map((date) => {
+        const value = item.map.get(date);
+        return value !== undefined && item.base ? (value / item.base - 1) * 100 : null;
+      }),
+      color: SOURCE_COLOR[item.source] || chartTokens().accent,
+      dash: { eastmoney: 'solid', danjuan: [8, 5], sina: [3, 4] }[item.source] || 'solid',
+    }));
+
+    const deviations = sourceSeries
+      .map((item) => (item.vs_baseline ? item.vs_baseline.max_diff_pct : null))
+      .filter((value) => value !== null && value !== undefined);
+    const maxDeviation = deviations.length ? Math.max(...deviations) : null;
+    const consistency =
+      maxDeviation === null
+        ? '仅一个数据源'
+        : maxDeviation <= 0.1
+          ? `数据一致（最大偏差 ${maxDeviation.toFixed(3)}%）`
+          : `存在差异（最大偏差 ${maxDeviation.toFixed(3)}%）`;
+
+    const statsRows = sourceSeries
+      .map((item) => {
+        const vs = item.vs_baseline;
+        const diff =
+          vs && vs.max_diff_pct !== null && vs.max_diff_pct !== undefined
+            ? `${vs.max_diff_pct.toFixed(3)}% <span class="muted">(${esc(vs.max_diff_date || '')})</span>`
+            : '基准';
+        return `<tr>
+          <td>${sourcePill(item.source, item.label)}</td>
+          <td>${esc(displayName(item.name))}</td>
+          <td class="num">${int(item.stats.count)}</td>
+          <td class="num">${esc(item.stats.start)}</td>
+          <td class="num">${esc(item.stats.end)}</td>
+          <td class="num">${num(item.stats.latest_nav)}</td>
+          <td class="num">${diff}</td>
+        </tr>`;
+      })
+      .join('');
+
+    body.innerHTML = `
+      <div class="card panel">
+        <div class="panel-head">
+          <span class="panel-title">${esc(data.code)} 累计收益率对比</span>
+          <span class="panel-sub">${union.length} 个交易日</span>
+          <div class="panel-actions">
+            <span class="pill ${maxDeviation !== null && maxDeviation <= 0.1 ? 'status-ok' : 'status-待更新'}">${esc(consistency)}</span>
+          </div>
+        </div>
+        <div class="toolbar">
+          <div class="legend-list">
+            ${sourceSeries
+              .map(
+                (item) =>
+                  `<span><i class="dot ${esc(item.source)}" style="display:inline-block"></i>${esc(item.label)}</span>`
+              )
+              .join('')}
+          </div>
+        </div>
+        <div id="compare-chart" class="chart chart-compare"></div>
+        <div class="note-line">偏差 = 与基准源（${esc(data.baseline || '—')}）在共同交易日上的最大相对差异，单位净值四舍五入等正常误差一般在 0.1% 内。</div>
+      </div>
+      <div class="card panel">
+        <div class="panel-head"><span class="panel-title">数据源统计</span></div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>数据源</th><th>名称</th><th class="num">记录数</th><th class="num">起始</th><th class="num">最新</th><th class="num">最新净值</th><th class="num">相对基准最大偏差</th></tr></thead>
+            <tbody>${statsRows}</tbody>
+          </table>
+        </div>
+      </div>`;
+
+    drawCompareChart(charts, union);
+  }
+
+  function drawCompareChart(charts, dates) {
+    const container = document.getElementById('compare-chart');
+    if (!container) return;
+    if (!window.echarts) {
+      container.innerHTML = '<div class="empty">图表库未加载，无法渲染对比曲线。</div>';
+      return;
+    }
+    const tokens = chartTokens();
+    const chart = initChart(container, 'modal');
+    const longRange = dates.length > 240;
+    chart.setOption({
+      animationDuration: CHART_ANIMATION,
+      grid: { left: 12, right: 20, top: 24, bottom: longRange ? 62 : 42, containLabel: true },
+      tooltip: {
+        trigger: 'axis',
+        backgroundColor: tokens.tooltipBg,
+        borderColor: tokens.lineStrong,
+        textStyle: { color: tokens.text, fontSize: 12 },
+        formatter: (params) => {
+          if (!params || !params.length) return '';
+          const lines = [`<div class="chart-tip-date">${esc(params[0].axisValue)}</div>`];
+          for (const item of params) {
+            if (item.value === null || item.value === undefined) continue;
+            lines.push(
+              `<div class="chart-tip-row"><span><span class="legend-swatch" style="background:${item.color}"></span>${esc(item.seriesName)}</span><b>${signed(item.value)}</b></div>`
+            );
+          }
+          return lines.join('');
+        },
+      },
+      xAxis: {
+        type: 'category',
+        data: dates,
+        boundaryGap: false,
+        axisLine: { lineStyle: { color: tokens.lineStrong } },
+        axisTick: { show: false },
+        axisLabel: axisLabelConfig(dates),
+      },
+      yAxis: [{
+        type: 'value',
+        scale: true,
+        axisLabel: { color: tokens.muted, fontSize: 10, formatter: '{value}%' },
+        splitLine: { lineStyle: { color: tokens.line } },
+        axisLine: { show: false },
+      }],
+      dataZoom: [
+        { type: 'inside', throttle: 50 },
+        ...(longRange
+          ? [{
+            type: 'slider',
+            height: 16,
+            bottom: 8,
+            borderColor: 'transparent',
+            backgroundColor: tokens.panel2,
+            fillerColor: 'rgba(46, 170, 220, .10)',
+            handleStyle: { color: '#787774' },
+            textStyle: { color: tokens.muted, fontSize: 10 },
+          }]
+          : []),
+      ],
+      series: charts.map((item) => ({
+        name: item.name,
+        type: 'line',
+        data: item.data,
+        showSymbol: false,
+        connectNulls: false,
+        z: item.isBaseline ? 1 : 5,
+        lineStyle: {
+          width: item.isBaseline ? 2.4 : 1.5,
+          type: item.dash,
+          color: item.color,
+          opacity: item.isBaseline ? 0.45 : 1,
+        },
+        itemStyle: { color: item.color },
+        emphasis: { focus: 'series', lineStyle: { width: 3, opacity: 1 } },
+      })),
+    });
+  }
+
+  /* -------------------------------------------------------------- status */
+  async function renderStatusTab(root) {
+    let data;
+    try {
+      data = await api(API.status);
+    } catch (error) {
+      root.innerHTML = errorBox(error);
+      return;
+    }
+
+    const sections = data.sources
+      .map((source) => {
+        if (!source.available) {
+          return `<div class="card panel">
+            <div class="panel-head"><span class="panel-title">${esc(source.label)}</span><span class="panel-sub">暂无本地数据</span></div>
+            <div class="empty"><p>运行同步命令后这里会显示进度。</p><code>python -m fund_fetcher sync --codes 000001 --sources ${esc(source.name)}</code></div>
+          </div>`;
+        }
+        const rows = source.states.length
+          ? source.states
+            .map(
+              (item) => `<tr>
+                  <td class="num muted">${esc(item.code)}</td>
+                  <td>${esc(displayName(item.name))}</td>
+                  <td class="num">${esc(item.latest_date || '—')}</td>
+                  <td class="num">${int(item.row_count)}</td>
+                  <td>${statusPill(item.status)}</td>
+                  <td class="num muted">${esc(shortTime(item.last_sync_at))}</td>
+                  <td class="muted">${esc(item.pending_note || item.last_error || '')}</td>
+                </tr>`
+            )
+            .join('')
+          : '<tr><td colspan="7" class="muted">还没有同步记录</td></tr>';
+        return `<div class="card panel">
+          <div class="panel-head">
+            <span class="panel-title">${esc(source.label)}</span>
+            <span class="panel-sub">${source.states.length} 只基金</span>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead><tr><th class="num">代码</th><th>名称</th><th class="num">最新净值日</th><th class="num">条数</th><th>状态</th><th class="num">上次同步</th><th>备注</th></tr></thead>
+              <tbody>${rows}</tbody>
+            </table>
+          </div>
+        </div>`;
+      })
+      .join('');
+
+    const logs = [];
+    for (const source of data.sources) {
+      for (const log of source.logs || []) {
+        logs.push({ ...log, source: source.name, label: source.label });
+      }
+    }
+    logs.sort((a, b) => String(b.finished_at).localeCompare(String(a.finished_at)));
+
+    const logRows = logs.length
+      ? logs
+        .slice(0, 40)
+        .map(
+          (log) => `<tr>
+              <td>${sourcePill(log.source, log.label)}</td>
+              <td class="num muted">${esc(log.code)}</td>
+              <td>${esc(log.mode === 'full' ? '全量' : '增量')}</td>
+              <td class="num">${esc(shortTime(log.finished_at))}</td>
+              <td class="num">${int(log.fetched)} / ${int(log.inserted)} / ${int(log.updated)}</td>
+              <td>${log.status === 'ok' ? '<span class="pill status-ok">成功</span>' : '<span class="pill status-失败">失败</span>'}</td>
+              <td class="muted">${esc(log.message || '')}</td>
+            </tr>`
+        )
+        .join('')
+      : '<tr><td colspan="7" class="muted">还没有任务日志</td></tr>';
+
+    root.innerHTML = `
+      <div class="settings-section">
+        <p class="panel-sub">预期最新交易日 ${esc(data.expected_date)}（20:00 前按上一交易日计算，未内置节假日表）</p>
+      </div>
+      <div class="card panel">
+        <div class="panel-head"><span class="panel-title">当前任务</span><span class="panel-sub">后台同步进度</span></div>
+        <div id="job-panel"></div>
+      </div>
+      ${sections}
+      <div class="card panel">
+        <div class="panel-head"><span class="panel-title">最近任务日志</span><span class="panel-sub">拉取 / 新增 / 更新</span></div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>数据源</th><th class="num">代码</th><th>模式</th><th class="num">完成时间</th><th class="num">拉取/新增/更新</th><th>结果</th><th>消息</th></tr></thead>
+            <tbody>${logRows}</tbody>
+          </table>
+        </div>
+      </div>`;
+    renderJobPanel(state.job);
+  }
+
+  /* --------------------------------------------------------------- config */
+  async function loadConfig(force = false) {
+    if (!state.config || force) {
+      state.config = await api(API.config);
+      if (!state.poolDirty) state.pool = state.config.funds.slice();
+    }
+    return state.config;
+  }
+
+  function configStorageRows(data) {
+    return data.storage
+      .map(
+        (item) => `<tr>
+          <td>${sourcePill(item.name, item.label)}</td>
+          <td>${item.exists ? '<span class="pill status-ok">已就绪</span>' : '<span class="pill status-未同步">无数据</span>'}</td>
+          <td class="num">${int(item.funds)}</td>
+          <td class="num">${int(item.rows)}</td>
+          <td class="num muted">${formatSize(item.size)}</td>
+        </tr>`
+      )
+      .join('');
+  }
+
+  function configManageRows(data) {
+    const byCode = new Map();
+    for (const fund of allFunds()) {
+      if (!byCode.has(fund.code)) {
+        byCode.set(fund.code, { code: fund.code, name: fund.name, entries: [] });
+      }
+      const entry = byCode.get(fund.code);
+      if (!entry.name && fund.name) entry.name = fund.name;
+      entry.entries.push(fund);
+    }
+    return byCode.size
+      ? [...byCode.values()]
         .map(
           (item) => `<tr>
-            <td>${sourcePill(item.name, item.label)}</td>
-            <td>${item.exists ? '<span class="pill status-ok">已就绪</span>' : '<span class="pill status-未同步">无数据</span>'}</td>
-            <td class="num">${int(item.funds)}</td>
-            <td class="num">${int(item.rows)}</td>
-            <td class="num muted">${formatSize(item.size)}</td>
+            <td class="num muted">${esc(item.code)}</td>
+            <td>${esc(displayName(item.name))}</td>
+            <td>${item.entries
+              .map(
+                (entry) => `<button class="source-tag" data-action="delete-source" data-source="${esc(entry.source)}" data-code="${esc(item.code)}" title="删除该数据源下的数据">
+                  <span class="dot ${esc(entry.source)}"></span>${esc(entry.sourceLabel)} · ${int(entry.rows)}<span class="x">×</span>
+                </button>`
+              )
+              .join('')}</td>
+            <td><button class="btn danger" data-action="delete-all" data-code="${esc(item.code)}">全部删除</button></td>
           </tr>`
         )
-        .join('');
+        .join('')
+      : '<tr><td colspan="4" class="muted">还没有任何本地数据</td></tr>';
+  }
 
-    const params = [
+  function configParams(data) {
+    return [
       ['配置文件', data.config_path || '未关联'],
       ['数据目录', data.data_dir],
       ['版本', data.version],
@@ -1821,34 +2733,26 @@
       ['单页条数', Object.entries(data.incremental.page_size).map(([key, value]) => `${key}:${value}`).join(' · ')],
       ['预期交易日', (state.overview && state.overview.expected_date) || '—'],
     ];
+  }
 
-    const byCode = new Map();
-    for (const fund of allFunds()) {
-      if (!byCode.has(fund.code)) {
-        byCode.set(fund.code, { code: fund.code, name: fund.name, entries: [] });
-      }
-      const entry = byCode.get(fund.code);
-      if (!entry.name && fund.name) entry.name = fund.name;
-      entry.entries.push(fund);
+  function formatSize(bytes) {
+    const value = Number(bytes) || 0;
+    if (value <= 0) return '—';
+    if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
+    return `${(value / 1024 / 1024).toFixed(1)} MB`;
+  }
+
+  async function renderPoolTab(root) {
+    if (STATIC_MODE) {
+      root.innerHTML = `<div class="card panel"><div class="empty">
+        <h3>静态站点只读</h3>
+        <p>GitHub Pages 版本不支持修改基金池和触发同步。基金池由仓库中的 config.yaml 和 Actions 同步维护。</p>
+      </div></div>`;
+      return;
     }
-    const manageRows = byCode.size
-      ? [...byCode.values()]
-        .map(
-          (item) => `<tr>
-              <td class="num muted">${esc(item.code)}</td>
-              <td>${esc(displayName(item.name))}</td>
-              <td>${item.entries
-              .map(
-                (entry) => `<button class="source-tag" data-action="delete-source" data-source="${esc(entry.source)}" data-code="${esc(item.code)}" title="删除该数据源下的数据">
-                    <span class="dot ${esc(entry.source)}"></span>${esc(entry.sourceLabel)} · ${int(entry.rows)}<span class="x">×</span>
-                  </button>`
-              )
-              .join('')}</td>
-              <td><button class="btn danger" data-action="delete-all" data-code="${esc(item.code)}">全部删除</button></td>
-            </tr>`
-        )
-        .join('')
-      : '<tr><td colspan="4" class="muted">还没有任何本地数据</td></tr>';
+    const data = await loadConfig(true);
+    if (!state.overview) await refreshOverview();
+    if (!state.poolDirty) state.pool = data.funds.slice();
 
     const sourceChecks = data.available_sources
       .map(
@@ -1859,38 +2763,28 @@
       )
       .join('');
 
-    view().innerHTML = `
-      <div class="page-head">
-        <div>
-          <h1 class="page-title">配置与数据管理</h1>
-          <p class="page-sub">${esc(data.config_path || '未关联配置文件')} · 数据目录 ${esc(data.data_dir)}</p>
-        </div>
-      </div>
-
-      <div class="card panel">
-        <div class="panel-head">
+    root.innerHTML = `
+      <div class="settings-section">
+        <div class="panel-head compact-head">
           <span class="panel-title">当前数据源</span>
-          <span class="panel-sub">首页、侧栏和基金详情只显示选中的这一个数据源</span>
+          <span class="panel-sub">首页与基金详情使用选中的这一个数据源</span>
         </div>
-        <div class="panel-body">
-          <div class="source-checks">
-            ${data.available_sources
-              .map(
-                (source) => `<label class="check-chip">
-                  <input type="radio" name="active-source" value="${esc(source.name)}" ${data.active_source === source.name ? 'checked' : ''}>
-                  <span class="dot ${esc(source.name)}"></span>${esc(source.label)}
-                </label>`
-              )
-              .join('')}
-          </div>
-          <div class="hint-line">切换后立即生效；各源的数据量见下方「数据源与存储」。</div>
+        <div class="source-checks">
+          ${data.available_sources
+            .map(
+              (source) => `<label class="check-chip">
+                <input type="radio" name="active-source" value="${esc(source.name)}" ${data.active_source === source.name ? 'checked' : ''}>
+                <span class="dot ${esc(source.name)}"></span>${esc(source.label)}
+              </label>`
+            )
+            .join('')}
         </div>
       </div>
 
       <div class="card panel">
         <div class="panel-head">
           <span class="panel-title">基金池</span>
-          <span class="panel-sub">保存后写入 config.yaml，供 --all 一键同步使用</span>
+          <span class="panel-sub">保存后写入 config.yaml</span>
           <div class="panel-actions"><span class="pill" id="pool-state">已保存</span></div>
         </div>
         <div class="panel-body">
@@ -1908,7 +2802,7 @@
       <div class="card panel">
         <div class="panel-head">
           <span class="panel-title">一键同步</span>
-          <span class="panel-sub">后台执行，可切换页面查看进度</span>
+          <span class="panel-sub">后台执行，关闭弹窗不中断</span>
         </div>
         <div class="panel-body">
           <div class="form-row">
@@ -1923,28 +2817,43 @@
             <div class="source-checks" id="sync-sources">${sourceChecks}</div>
             <button class="btn primary" id="sync-start">开始同步</button>
           </div>
-          <div class="hint-line">增量会回补最近 ${data.incremental.overlap_days} 天；全量会重新翻完所有历史页，耗时较长。</div>
+          <div class="hint-line">增量会回补最近 ${data.incremental.overlap_days} 天；全量会重新翻完所有历史页。</div>
         </div>
         <div id="job-panel"></div>
-      </div>
+      </div>`;
 
-      <div class="card panel">
-        <div class="panel-head">
-          <span class="panel-title">运行参数</span>
-          <span class="panel-sub">修改请编辑 config.yaml 后重启服务</span>
-        </div>
-        <div class="info-grid config-grid">
-          ${params
+    renderPoolChips();
+    bindPoolEvents(root);
+    renderJobPanel(state.job);
+  }
+
+  async function renderSourcesTab(root) {
+    if (STATIC_MODE) {
+      const overview = state.overview || { sources: [] };
+      const cards = overview.sources
         .map(
-          ([key, value]) => `<div class="info-item">
-                <div class="k">${esc(key)}</div>
-                <div class="v ${key === '配置文件' || key === '数据目录' ? 'mono' : ''}">${esc(value)}</div>
-              </div>`
+          (source) => `<div class="card panel">
+            <div class="panel-head">
+              <span class="panel-title">${esc(source.label)}</span>
+              ${source.available ? '<span class="pill status-ok">静态数据可用</span>' : '<span class="pill status-未同步">无数据</span>'}
+            </div>
+            <div class="info-grid two">
+              <div class="info-item"><div class="k">基金数</div><div class="v">${int(source.funds ? source.funds.length : 0)}</div></div>
+              <div class="info-item"><div class="k">净值记录</div><div class="v">${int(source.row_count || 0)}</div></div>
+            </div>
+          </div>`
         )
-        .join('')}
-        </div>
-      </div>
+        .join('');
+      root.innerHTML = `<div class="settings-section"><p class="panel-sub">GitHub Pages 静态站点只展示数据源概况，数据由 Actions 定时同步。</p></div>${cards}`;
+      return;
+    }
 
+    const data = await loadConfig(true);
+    if (!state.overview) await refreshOverview();
+    const params = configParams(data);
+    const storageRows = configStorageRows(data);
+    const manageRows = configManageRows(data);
+    root.innerHTML = `
       <div class="card panel">
         <div class="panel-head">
           <span class="panel-title">数据源与存储</span>
@@ -1955,6 +2864,20 @@
             <thead><tr><th>数据源</th><th>状态</th><th class="num">基金数</th><th class="num">净值记录</th><th class="num">文件大小</th></tr></thead>
             <tbody>${storageRows}</tbody>
           </table>
+        </div>
+      </div>
+
+      <div class="card panel">
+        <div class="panel-head"><span class="panel-title">运行参数</span><span class="panel-sub">修改请编辑 config.yaml 后重启服务</span></div>
+        <div class="info-grid config-grid">
+          ${params
+            .map(
+              ([key, value]) => `<div class="info-item">
+                <div class="k">${esc(key)}</div>
+                <div class="v ${key === '配置文件' || key === '数据目录' ? 'mono' : ''}">${esc(value)}</div>
+              </div>`
+            )
+            .join('')}
         </div>
       </div>
 
@@ -1970,10 +2893,6 @@
           </table>
         </div>
       </div>`;
-
-    renderPoolChips();
-    bindConfigEvents();
-    renderJobPanel(state.job);
   }
 
   function renderPoolChips() {
@@ -2022,6 +2941,7 @@
       state.poolDirty = false;
       if (state.config) state.config.funds = result.funds;
       renderPoolChips();
+      await refreshOverview();
       toast('基金池已保存到 config.yaml', 'success');
       if (andSync) await startSync();
       return true;
@@ -2031,8 +2951,8 @@
     }
   }
 
-  function bindConfigEvents() {
-    document.querySelectorAll('input[name="active-source"]').forEach((input) => {
+  function bindPoolEvents(root) {
+    root.querySelectorAll('input[name="active-source"]').forEach((input) => {
       input.addEventListener('change', async () => {
         if (!input.checked) return;
         try {
@@ -2042,12 +2962,14 @@
           });
           state.activeSource = input.value;
           state.fundCache.clear();
+          state.portfolio = null;
+          state.homeTrend = null;
           await refreshOverview();
           const meta = ((state.config && state.config.available_sources) || []).find(
             (item) => item.name === input.value
           );
           toast(`已切换到 ${meta ? meta.label : input.value}`, 'success');
-          await renderConfig();
+          await renderSettingsTab();
         } catch (error) {
           toast(error.message, 'error');
         }
@@ -2204,12 +3126,11 @@
 
   async function afterJobFinished(job) {
     state.fundCache.clear();
+    state.portfolio = null;
+    state.homeTrend = null;
     await refreshOverview();
-    const here = currentRoute();
-    if (here.name === 'config') await renderConfig();
-    else if (here.name === 'overview') await renderOverview();
-    else if (here.name === 'status') await renderStatus();
-    else if (here.name === 'fund') await route();
+    if (state.settingsOpen) await renderSettingsTab();
+    else await route();
 
     if (job.status === 'done') {
       toast(`同步完成：新增 ${int(job.summary.inserted)} 条，更新 ${int(job.summary.updated)} 条`, 'success');
@@ -2258,17 +3179,136 @@
 
   async function afterDelete(code) {
     state.fundCache.clear();
+    state.portfolio = null;
+    state.homeTrend = null;
     await refreshOverview();
-    const here = currentRoute();
-    if (here.name === 'fund' && here.parts[2] === code) {
-      location.hash = '#/overview';
-      return;
-    }
-    if (here.name === 'config') await renderConfig();
+    if (state.settingsOpen) await renderSettingsTab();
     else await route();
   }
 
+  /* ---------------------------------------------------------- settings modal */
+  function openSettings(tab = state.settingsTab, options = {}) {
+    lastFocusedElement = document.activeElement;
+    state.settingsOpen = true;
+    state.settingsTab = tab;
+    if (options.code) state.settingsCompareCode = options.code;
+    const modal = document.getElementById('settings-modal');
+    if (modal) modal.hidden = false;
+    document.body.classList.add('modal-open');
+    document.querySelectorAll('#modal-tabs [data-modal-tab]').forEach((button) => {
+      button.classList.toggle('active', button.dataset.modalTab === tab);
+    });
+    renderSettingsTab();
+    const dialog = modal && modal.querySelector('.modal-dialog');
+    if (dialog) dialog.focus();
+  }
+
+  function closeSettings() {
+    state.settingsOpen = false;
+    disposeModalCharts();
+    const modal = document.getElementById('settings-modal');
+    if (modal) modal.hidden = true;
+    document.body.classList.remove('modal-open');
+    if (lastFocusedElement && lastFocusedElement.isConnected) {
+      try {
+        lastFocusedElement.focus();
+      } catch (_) {
+        /* 元素已不可聚焦 */
+      }
+    }
+    lastFocusedElement = null;
+    const here = currentRoute();
+    if (here.name === 'config' || here.name === 'status' || here.name === 'compare') {
+      history.replaceState(null, '', '#/home');
+    }
+    route();
+  }
+
+  async function renderSettingsTab() {
+    const body = document.getElementById('modal-body');
+    if (!body || !state.settingsOpen) return;
+    disposeModalCharts();
+    const sub = document.getElementById('modal-sub');
+    if (sub) sub.textContent = `当前数据源：${(activeSourceData() || {}).label || '—'}`;
+    body.innerHTML = '<div class="loading">加载中…</div>';
+
+    try {
+      if (state.settingsTab === 'pool') await renderPoolTab(body);
+      else if (state.settingsTab === 'sources') await renderSourcesTab(body);
+      else if (state.settingsTab === 'compare') await renderCompareTab(body);
+      else await renderStatusTab(body);
+    } catch (error) {
+      body.innerHTML = errorBox(error);
+    }
+  }
+
+  /* --------------------------------------------------------------- login */
+  async function handleLogin(event) {
+    event.preventDefault();
+    const email = (document.getElementById('login-email').value || '').trim();
+    const password = document.getElementById('login-password').value || '';
+    const errorNode = document.getElementById('login-error');
+    if (errorNode) errorNode.textContent = '';
+    if (!email || !password) {
+      if (errorNode) errorNode.textContent = '请输入邮箱和密码';
+      return;
+    }
+    const form = event.target;
+    const button = form.querySelector('button[type="submit"]');
+    if (button) button.disabled = true;
+    try {
+      if (!window.FundCloud || !window.FundCloud.isConfigured()) {
+        throw new Error('当前站点未配置 Supabase');
+      }
+      await window.FundCloud.signIn(email, password);
+      state.authEmail = email;
+      state.portfolio = null;
+      state.homeTrend = null;
+      renderHeader();
+      toast('登录成功', 'success');
+      const here = currentRoute();
+      if (here.name === 'fund') await route();
+      else await renderHome();
+    } catch (error) {
+      if (errorNode) errorNode.textContent = error.message || '登录失败';
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
+  async function handleLogout() {
+    if (!window.FundCloud) return;
+    try {
+      await window.FundCloud.signOut();
+      state.authEmail = '';
+      state.portfolio = null;
+      state.homeTrend = null;
+      renderHeader();
+      await route();
+    } catch (error) {
+      toast(error.message, 'error');
+    }
+  }
+
+  /* -------------------------------------------------------------- actions */
   function handleAction(action, dataset) {
+    if (action === 'modal-close') {
+      closeSettings();
+      return true;
+    }
+    if (action === 'open-status') {
+      openSettings('status');
+      return true;
+    }
+    if (action === 'open-compare') {
+      state.settingsCompareCode = dataset.code || '';
+      openSettings('compare', { code: dataset.code || '' });
+      return true;
+    }
+    if (action === 'logout') {
+      handleLogout();
+      return true;
+    }
     if (action === 'pool-remove') {
       state.pool = state.pool.filter((code) => code !== dataset.code);
       state.poolDirty = true;
@@ -2309,72 +3349,170 @@
       if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return true;
     }
-    if (action === 'logout') {
-      if (!window.FundCloud) return true;
-      window.FundCloud.signOut()
-        .then(() => {
-          state.authEmail = '';
-          state.portfolioCode = '';
-          return renderPortfolio('');
-        })
-        .catch((error) => toast(error.message, 'error'));
-      return true;
-    }
     return false;
   }
 
-  /* ---------------------------------------------------------- events */
+  function handleViewClick(event) {
+    const action = event.target.closest('[data-action]');
+    if (action) {
+      if (handleAction(action.dataset.action, action.dataset)) {
+        event.preventDefault();
+        return;
+      }
+    }
+
+    const rangeButton = event.target.closest('[data-range]');
+    if (rangeButton) {
+      state.range = rangeButton.dataset.range;
+      state.page = 1;
+      paintFund();
+      return;
+    }
+    const modeButton = event.target.closest('[data-mode]');
+    if (modeButton && !modeButton.disabled) {
+      state.mode = modeButton.dataset.mode;
+      paintFund();
+      return;
+    }
+    const pageButton = event.target.closest('[data-page]');
+    if (pageButton && !pageButton.disabled) {
+      const rows = sliceRange(state.fund.rows, state.range);
+      const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+      const action = pageButton.dataset.page;
+      if (action === 'first') state.page = 1;
+      else if (action === 'last') state.page = totalPages;
+      else if (action === 'prev') state.page = Math.max(1, state.page - 1);
+      else if (action === 'next') state.page = Math.min(totalPages, state.page + 1);
+      paintTable();
+      return;
+    }
+
+    const homeRange = event.target.closest('[data-home-range]');
+    if (homeRange) {
+      state.homeRange = homeRange.dataset.homeRange;
+      document.querySelectorAll('[data-home-range]').forEach((button) => {
+        button.classList.toggle('active', button === homeRange);
+      });
+      paintTrendChart(state.homeTrend || []);
+      return;
+    }
+
+    const filter = event.target.closest('[data-home-filter]');
+    if (filter) {
+      state.homeFilter = filter.dataset.homeFilter;
+      document.querySelectorAll('[data-home-filter]').forEach((button) => {
+        button.classList.toggle('active', button === filter);
+      });
+      state.homeFunds = dashboardFunds(state.portfolio);
+      paintFundList();
+      return;
+    }
+
+    const row = event.target.closest('[data-href]');
+    if (row && !event.target.closest('a, button, input, select')) {
+      location.hash = row.dataset.href;
+    }
+  }
+
+  function handleFormSubmit(event) {
+    if (event.target.id === 'tx-form') {
+      addManualTransaction(event);
+      return;
+    }
+    if (event.target.id === 'login-form') {
+      handleLogin(event);
+      return;
+    }
+    if (event.target.id === 'compare-form') {
+      event.preventDefault();
+      const value = (document.getElementById('compare-code').value || '').trim();
+      if (!/^\d{6}$/.test(value)) {
+        document.getElementById('compare-body').innerHTML = '<div class="error-box">请输入 6 位数字基金代码</div>';
+        return;
+      }
+      state.settingsCompareCode = value;
+      loadCompare(value);
+    }
+  }
+
   function bindEvents() {
-    document.getElementById('fund-list').addEventListener('click', (event) => {
-      const item = event.target.closest('.fund-item');
-      if (!item) return;
-      location.hash = `#/fund/${item.dataset.source}/${item.dataset.code}`;
-    });
-
-    const search = document.getElementById('search-input');
-    search.addEventListener('input', () => {
-      state.query = search.value;
-      renderSidebar();
-    });
-
     document.getElementById('refresh-btn').addEventListener('click', async () => {
+      state.portfolio = null;
+      state.homeTrend = null;
+      state.navCache.clear();
       await refreshOverview(true);
-      route();
+      if (state.settingsOpen) {
+        await renderSettingsTab();
+        return;
+      }
+      await route();
     });
 
-    view().addEventListener('click', (event) => {
+    document.getElementById('settings-btn').addEventListener('click', () => {
+      openSettings(state.settingsTab);
+    });
+
+    const accountSlot = document.getElementById('account-slot');
+    if (accountSlot) {
+      accountSlot.addEventListener('click', (event) => {
+        const action = event.target.closest('[data-action]');
+        if (action) handleAction(action.dataset.action, action.dataset);
+      });
+    }
+
+    const jobBadge = document.getElementById('job-badge');
+    if (jobBadge) {
+      jobBadge.addEventListener('click', (event) => {
+        event.preventDefault();
+        openSettings('status');
+      });
+    }
+
+    document.getElementById('modal-tabs').addEventListener('click', (event) => {
+      const button = event.target.closest('[data-modal-tab]');
+      if (!button) return;
+      state.settingsTab = button.dataset.modalTab;
+      document.querySelectorAll('#modal-tabs [data-modal-tab]').forEach((item) => {
+        item.classList.toggle('active', item === button);
+      });
+      renderSettingsTab();
+    });
+
+    view().addEventListener('click', handleViewClick);
+    view().addEventListener('submit', handleFormSubmit);
+    document.getElementById('settings-modal').addEventListener('click', (event) => {
       const action = event.target.closest('[data-action]');
-      if (action && handleAction(action.dataset.action, action.dataset)) return;
-      const syncMode = event.target.closest('[data-sync-mode]');
-      if (syncMode) {
-        document
-          .querySelectorAll('[data-sync-mode]')
-          .forEach((button) => button.classList.toggle('active', button === syncMode));
+      if (action) handleAction(action.dataset.action, action.dataset);
+    });
+    document.getElementById('modal-body').addEventListener('submit', handleFormSubmit);
+
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && state.settingsOpen) {
+        closeSettings();
         return;
       }
-      const rangeButton = event.target.closest('[data-range]');
-      if (rangeButton) {
-        state.range = rangeButton.dataset.range;
-        state.page = 1;
-        paintFund();
+      if (event.key !== 'Tab' || !state.settingsOpen) return;
+      const dialog = document.querySelector('#settings-modal .modal-dialog');
+      if (!dialog) return;
+      const focusable = [...dialog.querySelectorAll(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      )].filter((element) => element.getClientRects().length > 0);
+      if (!focusable.length) {
+        event.preventDefault();
+        dialog.focus();
         return;
       }
-      const modeButton = event.target.closest('[data-mode]');
-      if (modeButton && !modeButton.disabled) {
-        state.mode = modeButton.dataset.mode;
-        paintFund();
-        return;
-      }
-      const pageButton = event.target.closest('[data-page]');
-      if (pageButton && !pageButton.disabled) {
-        const rows = sliceRange(state.fund.rows, state.range);
-        const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
-        const action = pageButton.dataset.page;
-        if (action === 'first') state.page = 1;
-        else if (action === 'last') state.page = totalPages;
-        else if (action === 'prev') state.page = Math.max(1, state.page - 1);
-        else if (action === 'next') state.page = Math.min(totalPages, state.page + 1);
-        paintTable();
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (!dialog.contains(document.activeElement)) {
+        event.preventDefault();
+        first.focus();
+      } else if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
       }
     });
 
@@ -2382,7 +3520,13 @@
     window.addEventListener('resize', () => {
       clearTimeout(resizeTimer);
       resizeTimer = setTimeout(() => {
-        if (state.chart) state.chart.resize();
+        for (const chart of [...state.charts, ...state.modalCharts]) {
+          try {
+            chart.resize();
+          } catch (_) {
+            /* 已销毁 */
+          }
+        }
       }, 120);
     });
   }

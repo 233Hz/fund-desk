@@ -46,12 +46,14 @@ def _index_html(client: Any) -> str:
     # Flask 的 url_for 会生成 /static/...，静态站点要改成相对路径以兼容
     # https://<user>.github.io/<repo>/ 这种子路径部署。
     html = html.replace('"/static/', '"static/').replace("'/static/", "'static/")
-    marker = '<script src="static/app.js"></script>'
-    if marker not in html:
+    marker = '<script src="static/app.js'
+    position = html.find(marker)
+    if position < 0:
         raise RuntimeError("首页模板中找不到 app.js 引用")
-    html = html.replace(
-        marker,
-        "<script>window.FUND_STATIC = true;</script>\n" + marker,
+    html = (
+        html[:position]
+        + "<script>window.FUND_STATIC = true;</script>\n"
+        + html[position:]
     )
     return html
 

@@ -71,7 +71,12 @@ def test_overview(client) -> None:
     assert payload["totals"]["rows"] == 5
     sources = {item["name"]: item for item in payload["sources"]}
     assert sources["eastmoney"]["available"] is True
-    assert sources["eastmoney"]["funds"][0]["status"] == "正常"
+    fund = sources["eastmoney"]["funds"][0]
+    assert fund["status"] == "正常"
+    assert fund["latest_nav"] == "1.0460"
+    assert fund["change_pct"] == "-3.33"
+    assert fund["spark"] == ["1.0150", "1.0820", "1.0460"]
+    assert payload["pool"] == ["000001"]
     # 蛋卷只有净值、没有基础信息行时，名称应为 None 交给前端兜底
     assert sources["danjuan"]["funds"][0]["name"] is None
     assert sources["sina"]["available"] is False

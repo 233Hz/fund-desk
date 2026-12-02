@@ -76,12 +76,14 @@ def _fund_rows(store: SourceStore, expected: str) -> list[dict[str, Any]]:
     funds = {row["code"]: row for row in store.funds()}
     stats = store.nav_stats()
     states = {row["code"]: row for row in store.states()}
+    quotes = store.fund_quotes()
 
     rows: list[dict[str, Any]] = []
     for code in sorted(set(funds) | set(stats) | set(states)):
         stat = stats.get(code, {})
         state = states.get(code, {})
         fund = funds.get(code, {})
+        quote = quotes.get(code, {})
         latest = stat.get("end") or state.get("latest_date")
         rows.append(
             {
@@ -93,6 +95,9 @@ def _fund_rows(store: SourceStore, expected: str) -> list[dict[str, Any]]:
                 "status": status_label(state, latest, expected),
                 "last_sync": state.get("last_sync_at"),
                 "note": state.get("pending_note") or state.get("last_error") or "",
+                "latest_nav": quote.get("latest_nav"),
+                "change_pct": quote.get("change_pct"),
+                "spark": quote.get("spark", []),
             }
         )
     return rows
@@ -115,6 +120,27 @@ def create_app(cfg: AppConfig) -> Flask:
     app = Flask(__name__)
     app.json.ensure_ascii = False
     app.json.sort_keys = False
+    # 本地开发时修改模板/静态文件后无需重启 Flask 进程。
+    app.jinja_env.auto_reload = True
+    app.config["TEMPLATES_AUTO_RELOAD"] = True
+
+    def asset_version() -> str:
+        root = Path(app.static_folder or "")
+        stamps: list[int] = []
+        for name in (
+            "style.css",
+            "app.js",
+            "portfolio-calc.js",
+            "cloud.js",
+            "supabase-config.js",
+            "vendor/echarts.min.js",
+            "vendor/supabase.js",
+        ):
+            try:
+                stamps.append(int((root / name).stat().st_mtime))
+            except OSError:
+                continue
+        return str(max(stamps)) if stamps else __version__
 
     hub = StoreHub(cfg)
     atexit.register(hub.close_all)
@@ -205,7 +231,9 @@ def create_app(cfg: AppConfig) -> Flask:
     # ------------------------------------------------------------------ pages
     @app.get("/")
     def index() -> str:
-        return render_template("index.html", version=__version__)
+        return render_template(
+            "index.html", version=__version__, asset_version=asset_version()
+        )
 
     # -------------------------------------------------------------------- api
     @app.get("/api/overview")
@@ -251,6 +279,7 @@ def create_app(cfg: AppConfig) -> Flask:
                 "generated_at": now_iso(),
                 "expected_date": expected,
                 "data_dir": str(cfg.data_dir),
+                "pool": list(cfg.funds),
                 "totals": {
                     "sources": sum(1 for item in sources if item["available"]),
                     "funds": len(all_codes),
@@ -795,6 +824,12 @@ def create_app(cfg: AppConfig) -> Flask:
         if request.path.startswith("/api/"):
             return jsonify({"error": error.description}), error.code
         return error
+
+    @app.after_request
+    def no_store_index(response: Response) -> Response:
+        if request.path == "/":
+            response.headers["Cache-Control"] = "no-store"
+        return response
 
     return app
 

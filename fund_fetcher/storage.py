@@ -23,6 +23,18 @@ log = logging.getLogger(__name__)
 SCHEMA_VERSION = 1
 _CHUNK = 400
 
+
+def _diff_from_spark(spark: Sequence[str | None]) -> str | None:
+    """用最后两个净值点补算日涨跌幅，保留两位小数。"""
+    values = [_decimal(item) for item in spark[-2:]]
+    if len(values) < 2 or values[0] is None or values[1] is None or values[0] == 0:
+        return None
+    pct = ((values[1] - values[0]) / values[0] * 100).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+    return str(pct)
+
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS nav (
     code       TEXT NOT NULL,
@@ -315,6 +327,50 @@ class SourceStore:
             }
             for row in rows
         }
+
+    def fund_quotes(self, points: int = 30) -> dict[str, dict[str, Any]]:
+        """一次查询拿到每只基金最新净值、日涨跌和最近净值点，供首页列表使用。"""
+        limit = max(int(points), 2)
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                WITH ranked AS (
+                    SELECT code, date, nav, change_pct,
+                           ROW_NUMBER() OVER (
+                               PARTITION BY code ORDER BY date DESC
+                           ) AS rn
+                    FROM nav
+                )
+                SELECT code, date, nav, change_pct, rn
+                FROM ranked
+                WHERE rn <= ?
+                ORDER BY code, rn ASC
+                """,
+                (limit,),
+            ).fetchall()
+
+        quotes: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            quote = quotes.setdefault(
+                row["code"],
+                {
+                    "latest": None,
+                    "latest_nav": None,
+                    "change_pct": None,
+                    "spark": [],
+                },
+            )
+            if row["rn"] == 1:
+                quote["latest"] = row["date"]
+                quote["latest_nav"] = row["nav"]
+                quote["change_pct"] = row["change_pct"]
+            quote["spark"].append(row["nav"])
+
+        for quote in quotes.values():
+            quote["spark"].reverse()
+            if quote["change_pct"] is None:
+                quote["change_pct"] = _diff_from_spark(quote["spark"])
+        return quotes
 
     def recent_logs(self, limit: int = 30) -> list[dict[str, Any]]:
         with self._lock:

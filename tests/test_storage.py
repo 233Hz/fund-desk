@@ -63,6 +63,23 @@ def test_fill_missing_change_pct(tmp_path: Path) -> None:
         assert store.fill_missing_change_pct("000001") == 0
 
 
+def test_fund_quotes_returns_latest_and_spark(tmp_path: Path) -> None:
+    with make_store(tmp_path, "sina") as store:
+        store.upsert_nav(
+            [
+                NavPoint("000001", "2026-11-26", "1.0000"),
+                NavPoint("000001", "2026-11-27", "1.1000"),
+                NavPoint("000001", "2026-11-28", "0.9900"),
+            ]
+        )
+        quote = store.fund_quotes(points=2)["000001"]
+        assert quote["latest"] == "2026-11-28"
+        assert quote["latest_nav"] == "0.9900"
+        # 最近两个交易日补算日涨跌，净值点按时间正序返回
+        assert quote["change_pct"] == "-10.00"
+        assert quote["spark"] == ["1.1000", "0.9900"]
+
+
 def test_fund_upsert_merges_nulls(tmp_path: Path) -> None:
     with make_store(tmp_path) as store:
         store.upsert_fund(

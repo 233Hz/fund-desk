@@ -57,6 +57,10 @@ def test_export_site(tmp_path: Path, monkeypatch) -> None:
     overview = json.loads((site / "api" / "overview.json").read_text(encoding="utf-8"))
     assert "data_dir" not in overview
     assert overview["totals"]["funds"] == 1
+    assert overview["pool"] == ["000001"]
+    fund = overview["sources"][0]["funds"][0]
+    assert fund["change_pct"] == "-3.33"
+    assert fund["spark"] == ["1.0820", "1.0460"]
 
     manifest = json.loads((site / "api" / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["funds"] == [
