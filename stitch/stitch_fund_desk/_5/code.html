@@ -1,0 +1,353 @@
+<!DOCTYPE html><html lang="zh-CN"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>静态版登录 — 基金数据台</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'gain': '#DC2626',
+        'on-gain': '#FFFFFF',
+        'gain-container': '#FEF2F2',
+        'on-gain-container': '#991B1B',
+        'loss': '#15803D',
+        'on-loss': '#FFFFFF',
+        'loss-container': '#ECFDF5',
+        'on-loss-container': '#166534',
+        'warning': '#D97706',
+        'on-warning': '#2A2A2A',
+        'warning-container': '#FFFBEB',
+        'on-warning-container': '#92400E',
+        'info': '#2563EB',
+        'on-info': '#FFFFFF',
+        'info-container': '#EFF6FF',
+        'on-info-container': '#1E40AF',
+        'light-primary': '#18181B',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#F4F4F5',
+        'light-on-primary-container': '#18181B',
+        'light-secondary': '#52525B',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#F4F4F5',
+        'light-on-secondary-container': '#3F3F46',
+        'light-tertiary': '#3F3F46',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#E4E4E7',
+        'light-on-tertiary-container': '#27272A',
+        'light-error': '#DC2626',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FEF2F2',
+        'light-on-error-container': '#991B1B',
+        'light-background': '#F9FAFB',
+        'light-on-background': '#111827',
+        'light-surface': '#F9FAFB',
+        'light-surface-dim': '#F3F4F6',
+        'light-surface-bright': '#FFFFFF',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F9FAFB',
+        'light-surface-container': '#F3F4F6',
+        'light-surface-container-high': '#E5E7EB',
+        'light-surface-container-highest': '#D1D5DB',
+        'light-on-surface': '#111827',
+        'light-surface-variant': '#F3F4F6',
+        'light-on-surface-variant': '#6A707E',
+        'light-outline': '#9CA3AF',
+        'light-outline-variant': '#E5E7EB',
+        'light-inverse-surface': '#18181B',
+        'light-inverse-on-surface': '#FAFAFA',
+        'light-inverse-primary': '#E4E4E7',
+        'light-shadow': '#000000',
+        'light-scrim': '#000000',
+        'dark-primary': '#FAFAFA',
+        'dark-on-primary': '#18181B',
+        'dark-primary-container': '#27272A',
+        'dark-on-primary-container': '#FAFAFA',
+        'dark-secondary': '#A1A1AA',
+        'dark-on-secondary': '#18181B',
+        'dark-secondary-container': '#27272A',
+        'dark-on-secondary-container': '#D4D4D8',
+        'dark-tertiary': '#D4D4D8',
+        'dark-on-tertiary': '#18181B',
+        'dark-tertiary-container': '#3F3F46',
+        'dark-on-tertiary-container': '#E4E4E7',
+        'dark-error': '#F87171',
+        'dark-on-error': '#450A0A',
+        'dark-error-container': '#7F1D1D',
+        'dark-on-error-container': '#FEE2E2',
+        'dark-background': '#09090B',
+        'dark-on-background': '#FAFAFA',
+        'dark-surface': '#09090B',
+        'dark-surface-dim': '#09090B',
+        'dark-surface-bright': '#27272A',
+        'dark-surface-container-lowest': '#111113',
+        'dark-surface-container-low': '#18181B',
+        'dark-surface-container': '#27272A',
+        'dark-surface-container-high': '#3F3F46',
+        'dark-surface-container-highest': '#52525B',
+        'dark-on-surface': '#FAFAFA',
+        'dark-surface-variant': '#27272A',
+        'dark-on-surface-variant': '#A1A1AA',
+        'dark-outline': '#71717A',
+        'dark-outline-variant': '#27272A',
+        'dark-inverse-surface': '#FAFAFA',
+        'dark-inverse-on-surface': '#18181B',
+        'dark-inverse-primary': '#18181B',
+        'dark-shadow': '#000000',
+        'dark-scrim': '#000000',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Baskervville"', 'sans-serif'],
+        'headline': ['"Baskervville"', 'sans-serif'],
+        'title': ['"PT Sans"', 'sans-serif'],
+        'body': ['"PT Sans"', 'sans-serif'],
+        'label': ['"PT Sans"', 'sans-serif'],
+        'mono': ['"Source Code Pro"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '400' }],
+        'display-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '400' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '400' }],
+        'headline-md': ['20px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '400' }],
+        'title-lg': ['18px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '700' }],
+        'title-md': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '700' }],
+        'body-lg': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '700' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '700' }],
+        'label-sm': ['11px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '700' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '200ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Baskervville:ital@0;1&amp;family=PT+Sans:wght@400;700&amp;family=Source+Code+Pro:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+  </style>
+</head>
+<body class="bg-light-surface text-light-on-surface font-body antialiased">
+  <div class="min-h-[1024px] flex flex-col bg-light-surface" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- 2.1 全局顶栏（静态版未登录状态） -->
+    <header class="sticky top-0 z-30 bg-light-surface-container-lowest border-b border-light-outline-variant">
+      <div class="max-w-[1440px] mx-auto px-gutter-lg sm:px-page-margin h-16 flex items-center justify-between gap-gutter-md">
+        <div class="flex items-center gap-gutter-xl min-w-0">
+          <a href="#/home" class="flex items-center gap-gutter-md shrink-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary rounded">
+            <span class="w-9 h-9 rounded bg-light-primary text-light-on-primary flex items-center justify-center shrink-0">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">show_chart</span>
+            </span>
+            <div class="flex flex-col">
+              <span class="font-title text-title-md text-light-on-surface leading-none" data-design-text-token="title-md">基金数据台</span>
+              <span class="hidden md:inline font-mono text-mono-sm text-light-on-surface-variant tracking-wider mt-0.5" data-design-text-token="mono-sm">FUND DATA DESK</span>
+            </div>
+          </a>
+
+          <div class="hidden xl:flex items-center gap-gutter-sm px-gutter-md py-1.5 rounded-full bg-light-surface-container-low border border-light-outline-variant">
+            <span class="w-2 h-2 rounded-full bg-info shrink-0" aria-hidden="true"></span>
+            <span class="font-label text-label-md text-light-on-surface" data-design-text-token="label-md">天天基金 (eastmoney)</span>
+            <span class="text-light-outline" aria-hidden="true">·</span>
+            <span class="font-body text-body-sm text-light-on-surface-variant tabular-nums" data-design-text-token="body-sm">8 只基金</span>
+            <span class="text-light-outline" aria-hidden="true">·</span>
+            <span class="font-body text-body-sm text-light-on-surface-variant tabular-nums" data-design-text-token="body-sm">最新净值 2026-12-02</span>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-gutter-sm shrink-0">
+          <!-- 静态版未登录徽标 -->
+          <span id="top-auth-badge" data-component-id="badge-status" data-component-type="badge" data-component-variant="status" role="status" class="hidden sm:inline-flex items-center gap-gutter-xs px-gutter-md py-1 rounded-full bg-warning-container text-on-warning-container">
+            <span class="w-1.5 h-1.5 rounded-full bg-warning" aria-hidden="true"></span>
+            <span class="font-label text-label-md" data-design-text-token="label-md">未登录</span>
+          </span>
+
+          <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="刷新数据" class="inline-flex items-center justify-center w-9 h-9 rounded bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface hover:bg-light-surface-container transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">refresh</span>
+          </button>
+
+          <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" aria-label="打开设置中心" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-md sm:px-gutter-lg py-gutter-sm rounded bg-light-primary text-light-on-primary font-label text-label-lg hover:opacity-90 transition-opacity duration-state-change">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">settings</span>
+            <span class="hidden md:inline" data-design-text-token="label-lg">设置</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- 主内容区 -->
+    <main class="flex-1 max-w-[1440px] w-full mx-auto px-gutter-lg sm:px-page-margin py-gutter-xl flex flex-col gap-gutter-xl">
+
+      <!-- 3.1 页头（静态版提示） -->
+      <section class="flex flex-col sm:flex-row sm:items-end justify-between gap-gutter-md">
+        <div class="flex flex-col gap-gutter-xs">
+          <div class="flex flex-wrap items-center gap-gutter-md">
+            <h1 class="font-headline text-display-lg-mobile md:text-display-lg text-light-on-surface" data-design-text-token="display-lg">我的持仓</h1>
+            <span id="static-mode-badge" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-0.5 rounded-full bg-light-surface-container border border-light-outline-variant text-light-on-surface font-label text-label-sm">
+              静态数据 · 持仓来自 Supabase
+            </span>
+          </div>
+          <p class="font-body text-body-md text-light-on-surface-variant tabular-nums" data-design-text-token="body-md">
+            天天基金 (eastmoney) · 最新净值日 2026-12-02 · 预期 2026-12-02
+          </p>
+        </div>
+
+        <!-- 状态切换（登录卡片 / 未配置 Supabase） -->
+        <div role="tablist" aria-label="静态版认证状态" class="inline-flex items-center gap-gutter-xs p-1 rounded bg-light-surface-container shrink-0 w-fit">
+          <button role="tab" aria-selected="true" data-auth-view="login" class="auth-view-tab px-gutter-md py-1 rounded-sm bg-light-surface-container-lowest text-light-on-surface font-label text-label-md shadow-sm">
+            登录卡片
+          </button>
+          <button role="tab" aria-selected="false" data-auth-view="unconfigured" class="auth-view-tab px-gutter-md py-1 rounded-sm text-light-on-surface-variant font-label text-label-md hover:text-light-on-surface">
+            未配置提示
+          </button>
+        </div>
+      </section>
+
+      <!-- 居中登录 / 未配置卡片区域 -->
+      <section class="flex-1 flex items-center justify-center py-section">
+
+        <!-- 6. 静态版 Supabase 登录卡片 -->
+        <article id="login-card" class="w-full max-w-md bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-xl sm:p-section flex flex-col gap-gutter-lg">
+          <header class="flex flex-col gap-gutter-xs">
+            <div class="w-10 h-10 rounded bg-light-primary-container text-light-on-primary-container flex items-center justify-center mb-gutter-xs">
+              <span class="material-symbols-outlined text-[22px]" aria-hidden="true">lock</span>
+            </div>
+            <h2 class="font-headline text-headline-lg text-light-on-surface" data-design-text-token="headline-lg">登录后查看持仓</h2>
+            <p class="font-body text-body-md text-light-on-surface-variant" data-design-text-token="body-md">
+              GitHub Pages 使用 Supabase 账号登录
+            </p>
+          </header>
+
+          <form id="login-form" class="flex flex-col gap-gutter-md">
+            <div class="flex flex-col gap-gutter-xs">
+              <label for="login-email" class="font-label text-label-md text-light-on-surface-variant">邮箱</label>
+              <input id="login-email" type="email" placeholder="name@example.com" required class="w-full rounded border border-light-outline-variant bg-light-surface-container-lowest font-body text-body-md text-light-on-surface px-gutter-md py-gutter-sm focus:border-light-primary focus:ring-0">
+            </div>
+
+            <div class="flex flex-col gap-gutter-xs">
+              <label for="login-password" class="font-label text-label-md text-light-on-surface-variant">密码</label>
+              <div class="relative">
+                <input id="login-password" type="password" placeholder="输入登录密码" required class="w-full rounded border border-light-outline-variant bg-light-surface-container-lowest font-body text-body-md text-light-on-surface pl-gutter-md pr-10 py-gutter-sm focus:border-light-primary focus:ring-0">
+                <button id="toggle-pwd" type="button" aria-label="显示或隐藏密码" class="absolute right-2.5 top-1/2 -translate-y-1/2 text-light-on-surface-variant hover:text-light-on-surface">
+                  <span id="toggle-pwd-icon" class="material-symbols-outlined text-[18px]" aria-hidden="true">visibility</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- 错误提示行 -->
+            <p id="login-error" class="hidden px-gutter-md py-gutter-sm rounded bg-gain-container text-on-gain-container font-body text-body-sm" role="alert">
+              邮箱或密码不正确，请重试。
+            </p>
+
+            <button type="submit" class="w-full py-gutter-sm mt-gutter-xs rounded bg-light-primary text-light-on-primary font-label text-label-lg hover:opacity-90 transition-opacity duration-state-change">
+              登录
+            </button>
+          </form>
+
+          <footer class="pt-gutter-md border-t border-light-outline-variant">
+            <p class="font-body text-body-sm text-light-on-surface-variant text-pretty" data-design-text-token="body-sm">
+              账号由管理员创建；忘记密码请联系管理员重置。公开行情与净值走势无需登录即可浏览。
+            </p>
+          </footer>
+        </article>
+
+        <!-- 3.2 静态版未配置 Supabase 空状态卡片 -->
+        <article id="unconfigured-card" class="hidden w-full max-w-md bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-xl sm:p-section flex flex-col items-start gap-gutter-lg">
+          <span class="w-10 h-10 rounded bg-warning-container text-on-warning-container flex items-center justify-center">
+            <span class="material-symbols-outlined text-[22px]" aria-hidden="true">cloud_off</span>
+          </span>
+          <div class="flex flex-col gap-gutter-xs">
+            <h2 class="font-headline text-headline-lg text-light-on-surface" data-design-text-token="headline-lg">持仓功能尚未配置</h2>
+            <p class="font-body text-body-md text-light-on-surface-variant text-pretty" data-design-text-token="body-md">
+              当前静态站点缺少 <span class="font-mono text-mono-sm text-light-on-surface">SUPABASE_URL</span> / <span class="font-mono text-mono-sm text-light-on-surface">SUPABASE_ANON_KEY</span> 配置，无法连接云端持仓。公开行情与基金净值数据不受影响。
+            </p>
+          </div>
+          <a href="#/home" class="inline-flex items-center gap-gutter-xs px-gutter-lg py-gutter-sm rounded bg-light-primary text-light-on-primary font-label text-label-lg hover:opacity-90">
+            <span>浏览公开行情</span>
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_forward</span>
+          </a>
+        </article>
+
+      </section>
+    </main>
+  </div>
+
+  <script>
+    document.querySelectorAll('.auth-view-tab').forEach(tab => {
+      tab.addEventListener('click', () => {
+        document.querySelectorAll('.auth-view-tab').forEach(t => {
+          t.setAttribute('aria-selected', 'false');
+          t.className = 'auth-view-tab px-gutter-md py-1 rounded-sm text-light-on-surface-variant font-label text-label-md hover:text-light-on-surface';
+        });
+        tab.setAttribute('aria-selected', 'true');
+        tab.className = 'auth-view-tab px-gutter-md py-1 rounded-sm bg-light-surface-container-lowest text-light-on-surface font-label text-label-md shadow-sm';
+
+        const isUnconf = tab.dataset.authView === 'unconfigured';
+        document.getElementById('login-card').classList.toggle('hidden', isUnconf);
+        document.getElementById('unconfigured-card').classList.toggle('hidden', !isUnconf);
+        document.getElementById('static-mode-badge').textContent = isUnconf ? '静态数据 · 持仓未配置' : '静态数据 · 持仓来自 Supabase';
+      });
+    });
+
+    document.getElementById('toggle-pwd').addEventListener('click', () => {
+      const pwd = document.getElementById('login-password');
+      const icon = document.getElementById('toggle-pwd-icon');
+      const isPwd = pwd.type === 'password';
+      pwd.type = isPwd ? 'text' : 'password';
+      icon.textContent = isPwd ? 'visibility_off' : 'visibility';
+    });
+
+    document.getElementById('login-form').addEventListener('submit', e => {
+      e.preventDefault();
+      document.getElementById('login-error').classList.remove('hidden');
+    });
+  </script>
+
+
+</body></html>

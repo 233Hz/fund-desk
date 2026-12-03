@@ -47,10 +47,11 @@
   const RANGE_DAYS = { '1M': 31, '3M': 92, '6M': 183, '1Y': 366, '3Y': 1096, ALL: null };
   const RANGE_LABELS = { '1M': '近1月', '3M': '近3月', '6M': '近6月', '1Y': '近1年', '3Y': '近3年', ALL: '成立来' };
   const HOME_RANGES = ['3M', '6M', '1Y', 'ALL'];
-  const SOURCE_COLOR = { eastmoney: '#d9730d', danjuan: '#2eaadc', sina: '#a083ff' };
+  const SOURCE_COLOR = { eastmoney: '#1e40af', danjuan: '#0f766e', sina: '#6d28d9' };
   const STATUS_CLASS = { '正常': 'ok', '待更新': '待更新', '失败': '失败', '未同步': '未同步', '无数据': '无数据' };
   const PAGE_SIZE = 50;
-  const ALLOC_COLORS = ['#2eaadc', '#0f7b6c', '#dfab01', '#a083ff', '#eb5757', '#2383e2', '#d9730d', '#9b9a97'];
+  const ALLOC_COLORS = ['#2563eb', '#0d9488', '#d97706', '#dc2626', '#7c3aed', '#0284c7', '#9ca3af'];
+  const CHART_FONT = '"PT Sans", "PingFang SC", "Microsoft YaHei", sans-serif';
   const REDUCED_MOTION = Boolean(
     window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
   );
@@ -65,8 +66,8 @@
     fund: null,
     fundHolding: null,
     fundCache: new Map(),
-    range: '1Y',
-    homeRange: '1Y',
+    range: '3M',
+    homeRange: '3M',
     mode: 'nav',
     page: 1,
     config: null,
@@ -78,6 +79,9 @@
     portfolioCode: '',
     importResult: null,
     importBusy: false,
+    importSource: '',
+    importCode: '',
+    importFileName: '',
     manifest: null,
     navCache: new Map(),
     authEmail: '',
@@ -141,6 +145,13 @@
     })}`;
   }
 
+  function compactMoney(value) {
+    const number = Number(value) || 0;
+    if (Math.abs(number) >= 1e8) return `${(number / 1e8).toFixed(2)}亿`;
+    if (Math.abs(number) >= 1e4) return `${(number / 1e4).toFixed(1)}万`;
+    return money(number);
+  }
+
   function yuan(value) {
     return `¥${money(Math.abs(Number(value) || 0))}`;
   }
@@ -169,7 +180,7 @@
 
   function hexA(hex, alpha) {
     const value = String(hex || '').replace('#', '');
-    if (value.length !== 6) return `rgba(45, 212, 191, ${alpha})`;
+    if (value.length !== 6) return `rgba(59, 130, 246, ${alpha})`;
     const r = parseInt(value.slice(0, 2), 16);
     const g = parseInt(value.slice(2, 4), 16);
     const b = parseInt(value.slice(4, 6), 16);
@@ -199,11 +210,12 @@
   }
 
   function axisLabelConfig(dates) {
-    const target = window.innerWidth < 640 ? 4 : window.innerWidth < 1100 ? 6 : 8;
+    const target = window.innerWidth < 640 ? 3 : window.innerWidth < 1100 ? 5 : 6;
     return {
       color: chartTokens().muted,
       fontSize: 10,
       interval: Math.max(0, Math.ceil(dates.length / target) - 1),
+      hideOverlap: true,
       formatter: (value) => String(value),
     };
   }
@@ -216,6 +228,14 @@
     return `<span class="pill source-${esc(source)}">${esc(label)}</span>`;
   }
 
+  function materialIcon(name, className = 'panel-icon') {
+    return `<span class="material-symbols-outlined ${className}" aria-hidden="true">${name}</span>`;
+  }
+
+  function panelIcon(name) {
+    return materialIcon(name);
+  }
+
   function chartTokens() {
     const css = getComputedStyle(document.documentElement);
     const read = (name, fallback) => {
@@ -223,17 +243,17 @@
       return value && value.trim() ? value.trim() : fallback;
     };
     return {
-      text: read('--text', '#37352f'),
-      muted: read('--muted', '#787774'),
-      dim: read('--dim', '#9b9a97'),
-      line: read('--line', '#e9e7e4'),
-      lineStrong: read('--line-strong', '#e9e7e4'),
+      text: read('--text', '#0f172a'),
+      muted: read('--muted', '#64748b'),
+      dim: read('--dim', '#94a3b8'),
+      line: read('--line', '#e5e7eb'),
+      lineStrong: read('--line-strong', '#cbd5e1'),
       panel: read('--panel', '#ffffff'),
-      panel2: read('--panel-2', '#f7f6f3'),
+      panel2: read('--panel-2', '#f8fafc'),
       tooltipBg: read('--tooltip-bg', '#ffffff'),
-      accent: read('--accent', '#2eaadc'),
-      up: read('--up', '#eb5757'),
-      down: read('--down', '#0f7b6c'),
+      accent: read('--accent', '#3b82f6'),
+      up: read('--up', '#dc2626'),
+      down: read('--down', '#059669'),
     };
   }
 
@@ -284,7 +304,10 @@
         existing.dispose();
       }
     }
-    return registerChart(echarts.init(container, null, { renderer: 'canvas' }), scope);
+    return registerChart(
+      echarts.init(container, { textStyle: { fontFamily: CHART_FONT } }, { renderer: 'canvas' }),
+      scope
+    );
   }
 
   function disposeList(list) {
@@ -848,11 +871,13 @@
         );
         target.innerHTML = `
           <span class="status-dot ${source.available ? 'ok' : 'off'}"></span>
-          <span>${esc(source.label)} · ${int(funds)} 只 · 最新 ${esc(latest || '—')}</span>
-          <span class="header-sep">/</span>
-          <span>同步 ${esc(shortTime(lastSync))}</span>
-          <span class="header-sep">/</span>
-          <span>预期 ${esc(overview.expected_date || '—')}</span>`;
+          <span class="header-source">${esc(source.label)} (${esc(source.name)})</span>
+          <span class="header-sep">·</span>
+          <span>${int(funds)} 只基金</span>
+          <span class="header-sep">·</span>
+          <span>最新净值 ${esc(latest || '—')}</span>
+          <span class="header-sep">|</span>
+          <span class="header-mono">同步 ${esc(shortTime(lastSync))} · 预期 ${esc(overview.expected_date || '—')}</span>`;
       }
     }
 
@@ -863,10 +888,10 @@
           account.innerHTML = `<span class="account-mail" title="${esc(state.authEmail)}">${esc(state.authEmail)}</span>
             <button class="link-btn" data-action="logout">退出</button>`;
         } else {
-          account.innerHTML = '<span class="account-mail muted">未登录</span>';
+          account.innerHTML = '<span class="account-mail auth-badge"><span class="status-dot off"></span>未登录</span>';
         }
       } else {
-        account.innerHTML = '<span class="account-mail muted">本地模式</span>';
+        account.innerHTML = '<span class="account-mail mode-badge">本地模式</span>';
       }
     }
   }
@@ -899,6 +924,8 @@
     disposeChart();
     disposeModalCharts();
     renderHeader();
+    const viewNode = view();
+    if (viewNode) viewNode.classList.remove('view-auth', 'view-import');
 
     if (here.name === 'fund' && here.parts[1] && here.parts[2]) {
       const modeParam = here.params.get('mode');
@@ -906,6 +933,11 @@
       if (modeParam && ['nav', 'acc'].includes(modeParam)) state.mode = modeParam;
       if (rangeParam && RANGE_DAYS[rangeParam] !== undefined) state.range = rangeParam;
       await renderFund(here.parts[1], here.parts[2]);
+      return;
+    }
+
+    if (here.name === 'import' && here.parts[1] && here.parts[2]) {
+      await renderImportPage(here.parts[1], here.parts[2]);
       return;
     }
 
@@ -995,24 +1027,41 @@
       ['已实现收益', signedYuan(totals.realized), '卖出部分落袋', signClass(totals.realized)],
     ];
 
-    root.innerHTML = `
-      <div class="home-head">
+    if (STATIC_MODE && (portfolio.needsLogin || portfolio.cloudMissing)) {
+      const pageHead = `<div class="page-head home-head">
         <div>
-          <h1 class="page-title">我的持仓</h1>
+          <div class="page-title-row">
+            <h1 class="page-title">我的持仓</h1>
+            <span class="badge">${portfolio.cloudMissing ? '静态数据 · 持仓未配置' : '静态数据 · 持仓来自 Supabase'}</span>
+          </div>
+          <p class="page-sub">${esc(source ? source.label : '未选择数据源')} · 最新净值日 ${esc(latestNav || '—')} · 预期 ${esc(overview.expected_date || '—')}</p>
+        </div>
+      </div>`;
+      root.classList.add('view-auth');
+      root.innerHTML = `${pageHead}
+        ${portfolioError ? `<div class="error-box">持仓加载失败：${esc(portfolioError.message)}</div>` : ''}
+        <div class="auth-stage">
+          ${portfolio.cloudMissing ? unconfiguredCardHtml() : loginFormHtml('登录后查看持仓', 'GitHub Pages 使用 Supabase 账号登录')}
+        </div>`;
+      return;
+    }
+    root.classList.remove('view-auth');
+
+    root.innerHTML = `
+      <div class="page-head home-head">
+        <div>
+          <div class="page-title-row">
+            <h1 class="page-title">我的持仓</h1>
+            <span class="badge">${STATIC_MODE ? '静态数据 · 持仓来自 Supabase' : '本地 SQLite'}</span>
+          </div>
           <p class="page-sub">${esc(source ? source.label : '未选择数据源')} · 最新净值日 ${esc(latestNav || '—')} · 预期 ${esc(overview.expected_date || '—')}</p>
         </div>
         <div class="home-head-actions">
-          <span class="muted-inline">${STATIC_MODE ? (portfolio.cloudMissing ? '静态数据 · 持仓未配置' : '静态数据 · 持仓来自 Supabase') : '本地 SQLite'}</span>
-          <button class="btn" data-action="open-status">同步状态</button>
+          <button class="btn" data-action="open-status">${materialIcon('sync', 'btn-icon')}同步状态</button>
         </div>
       </div>
 
       ${portfolioError ? `<div class="error-box" style="margin-bottom:14px">持仓加载失败：${esc(portfolioError.message)}</div>` : ''}
-      ${portfolio.needsLogin ? loginFormHtml('登录后查看持仓', 'GitHub Pages 使用 Supabase 账号登录') : ''}
-      ${portfolio.cloudMissing ? `<div class="card panel"><div class="empty">
-        <h3>持仓功能尚未配置</h3>
-        <p>GitHub Pages 构建时未提供 SUPABASE_URL / SUPABASE_ANON_KEY，公开行情不受影响。</p>
-      </div></div>` : ''}
 
       <div class="kpi-grid">
         ${kpis
@@ -1026,46 +1075,54 @@
           .join('')}
       </div>
 
-      <div class="dash-top">
-        <div class="card panel trend-card">
-          <div class="panel-head">
-            <span class="panel-title">持仓收益走势</span>
-            <span class="panel-sub">实线 总资产 · 虚线 累计收益</span>
-            <div class="panel-actions">
-              <div class="seg compact" id="home-range">
-                ${HOME_RANGES.map(
-                  (range) =>
-                    `<button data-home-range="${range}" class="${state.homeRange === range ? 'active' : ''}">${RANGE_LABELS[range]}</button>`
-                ).join('')}
+      <div class="dash-grid">
+        <div class="dash-main-left">
+          <div class="dash-top">
+            <div class="card panel trend-card">
+              <div class="panel-head">
+                <div class="panel-heading">
+                  <div class="panel-title-row">${panelIcon('trending_up')}<span class="panel-title">持仓收益走势</span></div>
+                  <span class="panel-sub">实线 总资产 · 虚线 累计收益</span>
+                </div>
+                <div class="panel-actions">
+                  <div class="seg compact" id="home-range">
+                    ${HOME_RANGES.map(
+                      (range) =>
+                        `<button data-home-range="${range}" class="${state.homeRange === range ? 'active' : ''}">${RANGE_LABELS[range]}</button>`
+                    ).join('')}
+                  </div>
+                </div>
+              </div>
+              <div id="trend-chart" class="chart chart-trend"></div>
+              <div class="chart-legend">
+                <span>总资产 <b id="trend-total">—</b></span>
+                <span>累计收益 <b id="trend-profit" class="flat">—</b></span>
               </div>
             </div>
-          </div>
-          <div id="trend-chart" class="chart chart-trend"></div>
-        </div>
 
-        <div class="card panel alloc-card">
-          <div class="panel-head">
-            <span class="panel-title">资产配置</span>
-            <span class="panel-sub">按持仓市值</span>
+            <div class="card panel alloc-card">
+              <div class="panel-head">
+                <div class="panel-title-row">${panelIcon('pie_chart')}<span class="panel-title">资产配置</span></div>
+                <span class="panel-sub">按持仓市值</span>
+              </div>
+              <div id="alloc-chart" class="chart chart-alloc"></div>
+              <div class="alloc-legend" id="alloc-legend"></div>
+            </div>
           </div>
-          <div id="alloc-chart" class="chart chart-alloc"></div>
-          <div class="alloc-legend" id="alloc-legend"></div>
-        </div>
-      </div>
 
-      <div class="dash-main">
-        <div class="dash-left">
           <div class="card panel fund-panel">
             <div class="panel-head">
-              <span class="panel-title">全部基金</span>
-              <span class="panel-sub" id="fund-count">${funds.length} 只</span>
+              <div class="panel-title-row">${panelIcon('list_alt')}<span class="panel-title">全部基金</span><span class="panel-sub" id="fund-count">${funds.length} 只</span></div>
               <div class="panel-actions fund-tools">
                 <div class="seg compact" id="home-filter">
                   <button data-home-filter="all" class="${state.homeFilter === 'all' ? 'active' : ''}">全部</button>
                   <button data-home-filter="holding" class="${state.homeFilter === 'holding' ? 'active' : ''}">持仓</button>
                   <button data-home-filter="other" class="${state.homeFilter === 'other' ? 'active' : ''}">未持有</button>
                 </div>
-                <input class="input search-input" id="fund-search" placeholder="搜索名称或代码" value="${esc(state.homeQuery)}" autocomplete="off" spellcheck="false">
+                <span class="search-field">
+                  <span class="material-symbols-outlined" aria-hidden="true">search</span>
+                  <input class="input search-input" id="fund-search" placeholder="搜索名称或代码..." value="${esc(state.homeQuery)}" autocomplete="off" spellcheck="false">
+                </span>
                 <select class="select" id="home-sort">
                   <option value="holding" ${state.homeSort === 'holding' ? 'selected' : ''}>按持仓金额</option>
                   <option value="change" ${state.homeSort === 'change' ? 'selected' : ''}>按日涨跌</option>
@@ -1078,30 +1135,49 @@
 
           <div class="card panel calendar-card">
             <div class="panel-head">
-              <span class="panel-title">收益日历</span>
-              <span class="panel-sub">近 3 个月每日盈亏</span>
+              <div class="panel-heading">
+                <div class="panel-title-row">${panelIcon('calendar_month')}<span class="panel-title">收益日历</span></div>
+                <span class="panel-sub">近 3 个月每日盈亏</span>
+              </div>
+              <div class="panel-actions">
+                <span class="cal-legend">
+                  <span>亏损</span>
+                  <i class="cal-swatch loss-2"></i><i class="cal-swatch flat"></i><i class="cal-swatch gain-2"></i>
+                  <span>盈利</span>
+                </span>
+              </div>
             </div>
-            <div id="calendar-chart" class="chart chart-calendar"></div>
+            <div id="calendar-chart" class="calendar-body"></div>
           </div>
         </div>
 
         <aside class="dash-rail">
-          <div class="card rail-card">
-            <div class="rail-head"><span>今日收益贡献</span><span class="rail-sub">元</span></div>
+          <article class="card rail-card">
+            <div class="rail-head">
+              <div class="panel-title-row">${panelIcon('bar_chart')}<span class="panel-title">今日收益贡献</span></div>
+              <span class="rail-sub" id="contribution-total"></span>
+            </div>
             <div class="rail-body" id="contribution-list"></div>
-          </div>
-          <div class="card rail-card">
-            <div class="rail-head"><span>基金池涨跌榜</span><span class="rail-sub">日涨跌</span></div>
+          </article>
+          <article class="card rail-card">
+            <div class="rail-head">
+              <div class="panel-title-row">${panelIcon('leaderboard')}<span class="panel-title">基金池涨跌榜</span></div>
+            </div>
             <div class="rail-body" id="movers-list"></div>
-          </div>
-          <div class="card rail-card">
-            <div class="rail-head"><span>持仓集中度</span><span class="rail-sub">占比</span></div>
+          </article>
+          <article class="card rail-card">
+            <div class="rail-head">
+              <div class="panel-title-row">${panelIcon('donut_small')}<span class="panel-title">持仓集中度</span></div>
+            </div>
             <div class="rail-body" id="concentration-list"></div>
-          </div>
-          <div class="card rail-card">
-            <div class="rail-head"><span>数据健康</span><button class="link-btn" data-action="open-status">详情</button></div>
+          </article>
+          <article class="card rail-card">
+            <div class="rail-head">
+              <div class="panel-title-row">${panelIcon('health_and_safety')}<span class="panel-title">数据健康</span></div>
+              <button class="link-btn rail-detail" data-action="open-status">详情</button>
+            </div>
             <div class="rail-body" id="health-list"></div>
-          </div>
+          </article>
         </aside>
       </div>`;
 
@@ -1148,11 +1224,14 @@
     const profit = holding ? Number(holding.profit) || 0 : null;
     const profitPct = holding ? Number(holding.profit_pct) || 0 : null;
     const href = fund.status === '未同步' && !fund.rows ? '' : fundHref(fund);
-    return `<div class="fund-card" ${href ? `data-href="${href}"` : ''}>
+    return `<div class="fund-card" ${href ? `data-href="${href}" tabindex="0" role="link"` : ''}>
       <div class="fund-card-head">
         <div>
-          <div class="fund-card-name">${esc(displayName(fund.name))}</div>
-          <div class="fund-card-code"><span class="mono">${esc(fund.code)}</span>${fund.portfolioSource ? '<span class="tag-hold">持仓</span>' : ''}${fund.rows ? `<button class="link-btn" data-action="open-compare" data-code="${esc(fund.code)}">对比</button>` : ''}</div>
+          <div class="fund-name-row">
+            <span class="fund-card-name">${esc(displayName(fund.name))}</span>
+            ${fund.portfolioSource ? '<span class="tag-hold">持仓</span>' : ''}
+          </div>
+          <div class="fund-card-code"><span class="mono">${esc(fund.code)}</span>${fund.rows ? `<button class="link-btn" data-action="open-compare" data-code="${esc(fund.code)}">对比</button>` : ''}</div>
         </div>
         ${statusPill(fund.status)}
       </div>
@@ -1173,10 +1252,13 @@
     const change = fund.change_pct;
     const profit = holding ? Number(holding.profit) || 0 : null;
     const profitPct = holding ? Number(holding.profit_pct) || 0 : null;
-    return `<tr class="fund-row" ${href ? `data-href="${href}"` : ''} data-code="${esc(fund.code)}">
+    return `<tr class="fund-row" ${href ? `data-href="${href}" tabindex="0" role="link"` : ''} data-code="${esc(fund.code)}">
       <td class="fund-cell">
-        <div class="fund-name">${esc(displayName(fund.name))}</div>
-        <div class="fund-meta"><span class="mono">${esc(fund.code)}</span>${fund.portfolioSource ? '<span class="tag-hold">持仓</span>' : ''}${fund.rows ? `<button class="link-btn fund-compare" data-action="open-compare" data-code="${esc(fund.code)}">对比</button>` : ''}</div>
+        <div class="fund-name-row">
+          <span class="fund-name">${esc(displayName(fund.name))}</span>
+          ${fund.portfolioSource ? '<span class="tag-hold">持仓</span>' : ''}
+        </div>
+        <div class="fund-meta"><span class="mono">${esc(fund.code)}</span>${fund.rows ? `<button class="link-btn fund-compare" data-action="open-compare" data-code="${esc(fund.code)}">对比</button>` : ''}</div>
       </td>
       <td class="num">
         <div class="mono">${esc(fund.latest_nav ? num(fund.latest_nav) : '—')}</div>
@@ -1191,7 +1273,7 @@
       </td>
       <td class="num">
         ${holding
-          ? `<div class="weight-cell"><span>${weight.toFixed(1)}%</span><span class="weight-bar"><i style="width:${Math.min(weight, 100).toFixed(1)}%"></i></span></div>`
+          ? `<div class="weight-cell"><span>${weight.toFixed(1)}%</span><span class="weight-bar"><i style="width:${Math.min(weight * 3, 100).toFixed(1)}%"></i></span></div>`
           : '<span class="muted">—</span>'}
       </td>
       <td class="num">${sparklineHtml(fund.spark)}</td>
@@ -1202,8 +1284,8 @@
   function sparklineHtml(points) {
     const values = (points || []).map(Number).filter(Number.isFinite);
     if (values.length < 2) return '<span class="muted">—</span>';
-    const width = 110;
-    const height = 28;
+    const width = 63;
+    const height = 20;
     const padding = 2;
     const min = Math.min(...values);
     const max = Math.max(...values);
@@ -1215,8 +1297,8 @@
       return `${x.toFixed(1)},${y.toFixed(1)}`;
     });
     const up = values[values.length - 1] >= values[0];
-    return `<svg class="sparkline ${up ? 'up' : 'down'}" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" aria-hidden="true">
-      <polyline points="${coords.join(' ')}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>
+    return `<svg class="sparkline ${up ? 'up' : 'down'}" viewBox="0 0 ${width} ${height}" aria-hidden="true">
+      <polyline points="${coords.join(' ')}" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
     </svg>`;
   }
 
@@ -1232,6 +1314,15 @@
           Math.abs(Number(left.holdings.today_profit) || 0)
       )
       .slice(0, 6);
+    const totalNode = document.getElementById('contribution-total');
+    if (totalNode) {
+      const total = ((state.portfolio && state.portfolio.items) || []).reduce(
+        (sum, item) => sum + (Number(item.holdings && item.holdings.today_profit) || 0),
+        0
+      );
+      totalNode.textContent = signedYuan(total);
+      totalNode.className = `rail-sub ${signClass(total)}`;
+    }
     if (!items.length) {
       target.innerHTML = '<div class="rail-empty">还没有持仓</div>';
       return;
@@ -1282,8 +1373,8 @@
       <span class="mono ${signClass(fund.change_pct)}">${signed(fund.change_pct)}</span>
     </a>`;
     target.innerHTML = `
-      <div class="mover-block"><div class="mover-title">领涨</div>${gainers.length ? gainers.map(row).join('') : '<div class="rail-empty">暂无上涨</div>'}</div>
-      <div class="mover-block"><div class="mover-title">领跌</div>${losers.length ? losers.map(row).join('') : '<div class="rail-empty">暂无下跌</div>'}</div>`;
+      <div class="mover-block"><div class="mover-title up">领涨</div><div class="mover-list">${gainers.length ? gainers.map(row).join('') : '<div class="rail-empty">暂无上涨</div>'}</div></div>
+      <div class="mover-block"><div class="mover-title down">领跌</div><div class="mover-list">${losers.length ? losers.map(row).join('') : '<div class="rail-empty">暂无下跌</div>'}</div></div>`;
   }
 
   function paintConcentration() {
@@ -1311,10 +1402,13 @@
     target.innerHTML = `
       <div class="concentration-main">
         <div><span>最大持仓</span><b>${top1.toFixed(1)}%</b></div>
-        <div><span>Top3</span><b>${top3.toFixed(1)}%</b></div>
+        <div><span>Top 3 占比</span><b>${top3.toFixed(1)}%</b></div>
         <div><span>持仓数</span><b>${items.length}</b></div>
       </div>
-      <div class="concentration-name">${esc(displayName(items[0].name))}</div>
+      <div class="concentration-foot">
+        <span class="concentration-name">最大持仓：${esc(displayName(items[0].name))}</span>
+        <span class="concentration-pct">${top3.toFixed(1)}% Top3</span>
+      </div>
       <div class="bar-track large"><i class="accent" style="width:${Math.min(top3, 100).toFixed(1)}%"></i></div>`;
   }
 
@@ -1331,13 +1425,15 @@
     );
     target.innerHTML = `
       <div class="health-grid">
-        <span class="health-pill status-ok">正常 ${counts['正常'] || 0}</span>
-        <span class="health-pill status-待更新">待更新 ${counts['待更新'] || 0}</span>
-        <span class="health-pill status-失败">失败 ${counts['失败'] || 0}</span>
-        <span class="health-pill status-未同步">未同步 ${counts['未同步'] || 0}</span>
+        <div class="health-tile status-ok"><b>${counts['正常'] || 0}</b><span>正常</span></div>
+        <div class="health-tile status-待更新"><b>${counts['待更新'] || 0}</b><span>待更新</span></div>
+        <div class="health-tile status-失败"><b>${counts['失败'] || 0}</b><span>失败</span></div>
+        <div class="health-tile status-未同步"><b>${counts['未同步'] || 0}</b><span>未同步</span></div>
       </div>
-      <div class="health-line">最近同步 <b>${esc(shortTime(lastSync))}</b></div>
-      <div class="health-line">预期交易日 <b>${esc((state.overview && state.overview.expected_date) || '—')}</b></div>`;
+      <div class="health-foot">
+        <div class="health-line">最近同步时间 <b>${esc(shortTime(lastSync))}</b></div>
+        <div class="health-line">预期交易日 <b>${esc((state.overview && state.overview.expected_date) || '—')}</b></div>
+      </div>`;
   }
 
   function paintHomeCharts(trend, items) {
@@ -1355,10 +1451,23 @@
       return;
     }
     const sliced = slicePoints(points || [], state.homeRange);
+    const totalNode = document.getElementById('trend-total');
+    const profitNode = document.getElementById('trend-profit');
     if (!sliced.length) {
+      if (totalNode) totalNode.textContent = '—';
+      if (profitNode) {
+        profitNode.textContent = '—';
+        profitNode.className = 'flat';
+      }
       container.classList.add('chart-empty');
       container.innerHTML = '<div class="empty"><h3>还没有可展示的收益走势</h3><p>导入或手动添加交易后这里会显示总资产曲线。</p></div>';
       return;
+    }
+    const last = sliced[sliced.length - 1];
+    if (totalNode) totalNode.textContent = `¥${compactMoney(last.value)}`;
+    if (profitNode) {
+      profitNode.textContent = signedYuan(last.profit);
+      profitNode.className = signClass(last.profit);
     }
     const tokens = chartTokens();
     const dates = sliced.map((point) => point.date);
@@ -1486,12 +1595,12 @@
         formatter: (param) => `${esc(param.name)}<br/><b>¥${money(param.value)}</b> · ${param.percent}%`,
       },
       title: {
-        text: `¥${money(total)}`,
+        text: `¥${compactMoney(total)}`,
         subtext: '总市值',
         left: 'center',
         top: '38%',
-        textStyle: { color: tokens.text, fontSize: 16, fontWeight: 600 },
-        subtextStyle: { color: tokens.muted, fontSize: 11 },
+        textStyle: { color: tokens.text, fontSize: 15, fontWeight: 700 },
+        subtextStyle: { color: tokens.muted, fontSize: 12 },
       },
       series: [
         {
@@ -1536,61 +1645,42 @@
       container.innerHTML = '<div class="empty"><p>还没有足够的交易与净值数据</p></div>';
       return;
     }
-    if (!window.echarts) {
-      container.innerHTML = '<div class="empty">图表库未加载</div>';
-      return;
-    }
-    const tokens = chartTokens();
-    const maxAbs = Math.max(...data.map((point) => Math.abs(point.value)), 1);
-    const range = [data[0].date, data[data.length - 1].date];
-    const chart = initChart(container);
-    chart.setOption({
-      animationDuration: CHART_ANIMATION,
-      tooltip: {
-        backgroundColor: tokens.tooltipBg,
-        borderColor: tokens.lineStrong,
-        textStyle: { color: tokens.text, fontSize: 12 },
-        formatter: (param) => {
-          const value = Number(param.value && param.value[1]) || 0;
-          return `${esc(param.value && param.value[0])}<br/><b class="${signClass(value)}">${signedYuan(value)}</b>`;
-        },
-      },
-      visualMap: {
-        min: -maxAbs,
-        max: maxAbs,
-        calculable: false,
-        orient: 'horizontal',
-        left: 'center',
-        bottom: 0,
-        itemWidth: 10,
-        itemHeight: 80,
-        textStyle: { color: tokens.muted, fontSize: 10 },
-        inRange: { color: ['#dcefe9', '#f7f6f3', '#fbe3e3'] },
-      },
-      calendar: {
-        range,
-        top: 30,
-        left: 48,
-        right: 18,
-        cellSize: ['auto', 18],
-        splitLine: { show: false },
-        itemStyle: {
-          color: tokens.panel2,
-          borderColor: tokens.panel,
-          borderWidth: 2,
-        },
-        dayLabel: { color: tokens.muted, fontSize: 10, nameMap: ['日', '一', '二', '三', '四', '五', '六'] },
-        monthLabel: { color: tokens.muted, fontSize: 10 },
-        yearLabel: { show: false },
-      },
-      series: [
-        {
-          type: 'heatmap',
-          coordinateSystem: 'calendar',
-          data: data.map((point) => [point.date, point.value]),
-        },
-      ],
-    });
+    const values = new Map(data.map((point) => [point.date, point.value]));
+    const maxAbs = data.reduce((acc, point) => Math.max(acc, Math.abs(point.value)), 0) || 1;
+    const last = new Date(`${data[data.length - 1].date}T00:00:00`);
+    const pad2 = (value) => String(value).padStart(2, '0');
+    const months = [2, 1, 0].map(
+      (offset) => new Date(last.getFullYear(), last.getMonth() - offset, 1)
+    );
+    container.innerHTML = `<div class="calendar-months">${months
+      .map((cursor) => {
+        const year = cursor.getFullYear();
+        const month = cursor.getMonth() + 1;
+        const days = new Date(year, month, 0).getDate();
+        const cells = [];
+        for (let day = 1; day <= days; day += 1) {
+          const date = `${year}-${pad2(month)}-${pad2(day)}`;
+          const value = values.get(date);
+          const level = value === undefined ? 0 : Math.min(1, Math.abs(value) / maxAbs);
+          let kind = 'none';
+          if (value === 0) {
+            kind = 'flat';
+          } else if (value !== undefined) {
+            const strong = level > 0.5;
+            if (value > 0) kind = strong ? 'gain-strong' : 'gain-weak';
+            else kind = strong ? 'loss-strong' : 'loss-weak';
+          }
+          const title = value === undefined ? `${date} · 无数据` : `${date} · ${signedYuan(value)}`;
+          cells.push(
+            `<span class="calendar-cell ${kind}" title="${esc(title)}">${day}</span>`
+          );
+        }
+        return `<div class="calendar-month">
+          <h4 class="calendar-month-title">${year}年${pad2(month)}月</h4>
+          <div class="calendar-grid">${cells.join('')}</div>
+        </div>`;
+      })
+      .join('')}</div>`;
   }
 
   function bindHomeEvents() {
@@ -1704,20 +1794,26 @@
       <button data-mode="nav" class="${state.mode === 'nav' ? 'active' : ''}">单位净值</button>
       <button data-mode="acc" class="${state.mode === 'acc' ? 'active' : ''}" ${accDiffers ? '' : 'disabled title="该基金累计净值与单位净值相同或数据源不提供"'}>累计净值</button>`;
 
+    const chartRows = sliceRange(rows, state.range);
+    const chartMax = chartRows.reduce(
+      (max, row) => Math.max(max, Number(row[state.mode === 'acc' ? 2 : 1]) || 0),
+      0
+    );
+
     view().innerHTML = `
       <div class="page-head detail-page-head">
         <div>
-          <a class="back-link" href="#/home">← 返回首页</a>
+          <a class="back-link" href="#/home">${materialIcon('arrow_back', 'btn-icon')}返回首页</a>
           <h1 class="page-title">${esc(name)}</h1>
-          <p class="page-sub">${esc(label)} · ${esc(detail.code)}</p>
+          <p class="page-sub">${esc(label)} (${esc(source)}) · ${esc(detail.code)}</p>
         </div>
         <div class="form-row">
-          ${STATIC_MODE ? '' : `<button class="btn danger" data-action="delete-source" data-source="${esc(source)}" data-code="${esc(detail.code)}">删除本源数据</button>`}
-          <button class="btn" data-action="open-compare" data-code="${esc(detail.code)}">数据源对比</button>
+          ${STATIC_MODE ? '' : `<button class="btn danger" data-action="delete-source" data-source="${esc(source)}" data-code="${esc(detail.code)}">${materialIcon('delete', 'btn-icon')}删除本源数据</button>`}
+          <button class="btn" data-action="open-compare" data-code="${esc(detail.code)}">${materialIcon('compare_arrows', 'btn-icon')}数据源对比</button>
         </div>
       </div>
 
-      <div class="card fund-head">
+      <article class="card fund-head">
         <div class="fund-head-main">
           <div class="fund-title-row">
             ${sourcePill(source, label)}
@@ -1743,41 +1839,49 @@
         </div>
         <div class="latest-box">
           <div class="label">最新单位净值</div>
-          <div class="value">${num(latest.nav)}</div>
-          <div class="change ${signClass(change)}">${change === null || change === undefined ? '—' : signed(change)}</div>
-          <div class="date">${esc(latest.date || '—')}</div>
+          <div class="latest-row">
+            <div class="value">${num(latest.nav)}</div>
+            <div class="change ${signClass(change)}">${change === null || change === undefined ? '—' : signed(change)}</div>
+          </div>
+          <div class="date">净值日期 ${esc(latest.date || '—')}</div>
         </div>
-      </div>
+      </article>
 
       <div class="detail-grid">
         <div class="detail-left">
-          <div class="card panel">
-            <div class="toolbar">
-              <div class="seg">${rangeButtons}</div>
-              <div class="seg">${modeButtons}</div>
-              <div class="spacer"></div>
-              <a class="btn" href="${API.exportCsv(source, detail.code)}" download>导出 CSV</a>
+          <article class="card panel chart-panel">
+            <div class="panel-head">
+              <div class="panel-title-row">${panelIcon('ssid_chart')}<span class="panel-title">净值走势</span></div>
+              <div class="panel-actions chart-tools">
+                <div class="seg">${rangeButtons}</div>
+                <div class="seg">${modeButtons}</div>
+                <a class="btn btn-sm" href="${API.exportCsv(source, detail.code)}" download>${materialIcon('download', 'btn-icon')}导出 CSV</a>
+              </div>
+            </div>
+            <div class="chart-meta">
+              <span>${state.mode === 'acc' ? '累计净值 (元)' : '单位净值 (元)'}</span>
+              <span>区间最高 <b>${num(chartMax, 4)}</b></span>
             </div>
             <div id="nav-chart" class="chart"></div>
-          </div>
+          </article>
 
-          <div class="card panel">
+          <article class="card panel">
             <div class="panel-head">
-              <span class="panel-title">净值明细</span>
+              <div class="panel-title-row">${panelIcon('table_rows')}<span class="panel-title">净值明细</span></div>
               <span class="panel-sub" id="table-sub"></span>
             </div>
             <div class="table-wrap">
-              <table class="data-table">
+              <table class="data-table nav-table">
                 <thead><tr><th>日期</th><th class="num">单位净值</th><th class="num">累计净值</th><th class="num">日增长率</th></tr></thead>
                 <tbody id="nav-table-body"></tbody>
               </table>
             </div>
             <div class="pagination" id="pagination"></div>
-          </div>
+          </article>
         </div>
 
         <aside class="detail-right">
-          ${holdingSectionHtml(state.fundHolding, detail)}
+          ${holdingSectionHtml(state.fundHolding, detail, source)}
         </aside>
       </div>`;
 
@@ -1787,25 +1891,48 @@
     if (!STATIC_MODE) renderImportPanel();
   }
 
-  function loginFormHtml(title, sub) {
-    return `<div class="card panel login-card">
-      <div class="panel-head">
-        <span class="panel-title">${esc(title || '登录查看持仓')}</span>
-        <span class="panel-sub">${esc(sub || '个人数据仅自己可见')}</span>
+  function loginFormHtml(title, sub, options = {}) {
+    const heading = title || '登录后查看持仓';
+    const subcopy = sub || 'GitHub Pages 使用 Supabase 账号登录';
+    return `<article class="auth-card" id="login-card">
+      <div class="auth-head">
+        <span class="auth-icon"><span class="material-symbols-outlined" aria-hidden="true">lock</span></span>
+        <h2>${esc(heading)}</h2>
+        <p>${esc(subcopy)}</p>
       </div>
-      <div class="panel-body">
-        <form id="login-form" class="form-stack">
-          <input id="login-email" class="input" type="email" autocomplete="username" placeholder="邮箱">
-          <input id="login-password" class="input" type="password" autocomplete="current-password" placeholder="密码">
-          <button class="btn primary" type="submit">登录</button>
-          <div id="login-error" class="hint-line error-line"></div>
-          <div class="hint-line">账号由管理员创建；忘记密码请联系管理员重置。</div>
-        </form>
-      </div>
-    </div>`;
+      <form id="login-form" class="auth-form">
+        <div class="auth-field">
+          <label for="login-email">邮箱</label>
+          <input id="login-email" class="input" type="email" autocomplete="username" placeholder="name@example.com" spellcheck="false">
+        </div>
+        <div class="auth-field">
+          <label for="login-password">密码</label>
+          <div class="auth-password">
+            <input id="login-password" class="input" type="password" autocomplete="current-password" placeholder="输入登录密码">
+            <button type="button" class="auth-reveal" data-action="toggle-password" aria-label="显示或隐藏密码">
+              <span class="material-symbols-outlined" aria-hidden="true">visibility</span>
+            </button>
+          </div>
+        </div>
+        <div id="login-error" class="auth-error" role="alert" hidden></div>
+        <button class="btn primary auth-submit" type="submit">登录</button>
+      </form>
+      ${options.footer === false ? '' : '<footer class="auth-foot">账号由管理员创建；忘记密码请联系管理员重置。公开行情与净值走势无需登录即可浏览。</footer>'}
+    </article>`;
   }
 
-  function holdingSectionHtml(holding, detail) {
+  function unconfiguredCardHtml() {
+    return `<article class="auth-card" id="unconfigured-card">
+      <div class="auth-head">
+        <span class="auth-icon warn"><span class="material-symbols-outlined" aria-hidden="true">cloud_off</span></span>
+        <h2>持仓功能尚未配置</h2>
+        <p>当前静态站点缺少 <code>SUPABASE_URL</code> / <code>SUPABASE_ANON_KEY</code> 配置，无法连接云端持仓。公开行情与基金净值数据不受影响。</p>
+      </div>
+      <a class="btn primary auth-cta" href="#/home">浏览公开行情<span class="material-symbols-outlined" aria-hidden="true">arrow_forward</span></a>
+    </article>`;
+  }
+
+  function holdingSectionHtml(holding, detail, source) {
     if (!holding) {
       return `<div class="card panel"><div class="empty"><h3>持仓加载中</h3></div></div>`;
     }
@@ -1816,7 +1943,7 @@
       return `<div class="card panel"><div class="empty"><h3>持仓功能尚未配置</h3><p>GitHub Pages 构建时未提供 SUPABASE_URL / SUPABASE_ANON_KEY。</p></div></div>`;
     }
     if (!holding.held) {
-      return `${portfolioEmptyHoldingHtml(detail)}
+      return `${portfolioEmptyHoldingHtml(detail, source)}
         <div class="card panel">
           <div class="panel-head"><span class="panel-title">基金档案</span></div>
           <div class="info-grid two">${fundInfoItems(detail)}</div>
@@ -1842,13 +1969,12 @@
       .map(
         (tx) => `<div class="tx-row">
           <div class="tx-main">
-            ${tx.type === 'buy' ? '<span class="pill type-buy">买入</span>' : '<span class="pill type-sell">卖出</span>'}
+            <span class="pill type-${tx.type}">${tx.type === 'buy' ? '买入' : '卖出'}</span>
             <b class="tx-amount">${money(tx.amount)}</b>
             <span class="tx-time">${esc(tx.trade_time)}</span>
           </div>
           <div class="tx-sub">
-            <span>确认净值 ${tx.nav ? num(tx.nav, 4) : '—'}${tx.nav_date ? ` · ${esc(tx.nav_date)}` : ''}</span>
-            <span>份额 ${tx.shares ? `${tx.shares < 0 ? '-' : ''}${money(Math.abs(tx.shares))}` : '—'}</span>
+            <span>确认净值 ${tx.nav ? num(tx.nav, 4) : '—'}${tx.nav_date ? ` (${esc(tx.nav_date)})` : ''} · ${tx.shares ? `${money(Math.abs(tx.shares))} 份` : '份额 —'}</span>
             <button class="link-btn danger-text" data-action="portfolio-tx-delete" data-id="${esc(tx.id)}">删除</button>
           </div>
         </div>`
@@ -1856,18 +1982,18 @@
       .join('');
 
     return `
-      <div class="card asset-card">
+      <article class="card asset-card">
         <div class="asset-head">
           <div>
             <h2>${esc(displayName(data.name))}</h2>
             <div class="asset-sub"><span class="mono">${esc(data.code)}</span><span>·</span><span>${esc(sourceLabel)}</span></div>
           </div>
-          <span class="pill status-ok">持有中</span>
+          <span class="badge-hold">持有中</span>
         </div>
 
         <div class="asset-amount">
-          <div class="asset-label">持仓金额(元)</div>
-          <div class="asset-value">${money(h.market_value)}</div>
+          <div class="asset-label">持仓金额 (元)</div>
+          <div class="asset-value">¥${money(h.market_value)}</div>
         </div>
 
         <div class="asset-metrics">
@@ -1894,73 +2020,82 @@
         </div>
 
         <div class="asset-actions">
-          ${STATIC_MODE ? '' : '<button class="btn primary" id="portfolio-import">导入支付宝截图</button>'}
-          <button class="btn" data-action="portfolio-manual">手动添加</button>
-          <button class="btn danger" data-action="portfolio-clear">清空该基金</button>
-          ${STATIC_MODE ? '' : '<input type="file" id="import-file" accept="image/*" hidden>'}
+          ${STATIC_MODE ? '' : `<a class="btn primary asset-primary" href="#/import/${encodeURIComponent(source)}/${encodeURIComponent(detail.code)}">${materialIcon('screenshot_monitor', 'btn-icon')}导入支付宝截图</a>`}
+          <div class="asset-actions-row">
+            <button class="btn" data-action="portfolio-manual">${materialIcon('add', 'btn-icon')}手动添加</button>
+            <button class="btn danger" data-action="portfolio-clear">${materialIcon('delete_sweep', 'btn-icon')}清空该基金</button>
+          </div>
         </div>
-      </div>
+      </article>
 
       ${noNav ? `<div class="error-box" style="margin-bottom:14px">该基金还没有净值数据，暂时无法完整计算持仓。</div>` : ''}
       <div id="import-slot"></div>
 
-      <div class="card panel">
+      <article class="card panel" id="manual-card">
         <div class="panel-head">
-          <span class="panel-title">交易记录</span>
-          <span class="panel-sub">${(data.transactions || []).length} 条</span>
+          <div class="panel-title-row">${panelIcon('edit_note')}<span class="panel-title">手动添加交易</span></div>
+        </div>
+        <div class="panel-body">${tradeFormHtml(nowLocal)}</div>
+      </article>
+
+      <article class="card panel" id="tx-card">
+        <div class="panel-head">
+          <div class="panel-title-row">${panelIcon('receipt_long')}<span class="panel-title">交易记录</span></div>
+          <span class="panel-sub">${(data.transactions || []).length} 笔</span>
         </div>
         <div class="tx-list">
           ${rows || '<div class="rail-empty">没有交易记录</div>'}
         </div>
-      </div>
-
-      <div class="card panel" id="manual-card">
-        <div class="panel-head"><span class="panel-title">手动添加交易</span><span class="panel-sub">${STATIC_MODE ? '为当前基金补录交易' : '识别遗漏时可以补录'}</span></div>
-        <div class="panel-body">
-          <form class="form-row" id="tx-form">
-            <select id="tx-type" class="select"><option value="buy">买入</option><option value="sell">卖出</option></select>
-            <input id="tx-amount" class="input" type="number" min="0" step="0.01" placeholder="金额（元）">
-            <input id="tx-time" class="input" type="datetime-local" value="${esc(nowLocal)}">
-            <button class="btn primary" type="submit">添加</button>
-          </form>
-        </div>
-      </div>`;
+      </article>`;
   }
 
-  function portfolioEmptyHoldingHtml(detail) {
+  function tradeFormHtml(nowLocal) {
+    return `<form class="tx-form" id="tx-form">
+      <div class="tx-type-toggle" role="group" aria-label="交易类型">
+        <button type="button" class="active" data-action="tx-type" data-type="buy">买入</button>
+        <button type="button" data-action="tx-type" data-type="sell">卖出</button>
+      </div>
+      <input type="hidden" id="tx-type" value="buy">
+      <label class="tx-field"><span>金额 (元)</span>
+        <input id="tx-amount" class="input" type="number" min="0" step="0.01" placeholder="例如 5000.00">
+      </label>
+      <label class="tx-field"><span>交易时间</span>
+        <input id="tx-time" class="input" type="datetime-local" value="${esc(nowLocal)}">
+      </label>
+      <button class="btn primary tx-submit" type="submit">添加</button>
+    </form>`;
+  }
+
+  function portfolioEmptyHoldingHtml(detail, source) {
     const nowLocal = window.FundCalc
       ? window.FundCalc.formatTradeTime(new Date()).slice(0, 16).replace(' ', 'T')
       : new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
         .toISOString()
         .slice(0, 16);
-    return `<div class="card asset-card empty-holding">
+    return `<article class="card asset-card empty-holding">
       <div class="asset-head">
         <div>
           <h2>${esc(displayName(detail.info && detail.info.name))}</h2>
           <div class="asset-sub"><span class="mono">${esc(detail.code)}</span><span>·</span><span>尚未持仓</span></div>
         </div>
       </div>
-      <div class="empty" style="padding:24px 20px 8px">
+      <div class="empty" style="padding:24px">
         <p>还没有这只基金的交易记录。可以导入支付宝截图或手动补录一笔。</p>
       </div>
       <div id="import-slot"></div>
       <div class="asset-actions">
-        ${STATIC_MODE ? '' : '<button class="btn primary" id="portfolio-import">导入支付宝截图</button>'}
-        <button class="btn" data-action="portfolio-manual">手动添加</button>
-        ${STATIC_MODE ? '' : '<input type="file" id="import-file" accept="image/*" hidden>'}
-      </div>
-      <div class="card panel" id="manual-card" style="margin:0 16px 16px;background:var(--panel-2)">
-        <div class="panel-head"><span class="panel-title">手动添加交易</span></div>
-        <div class="panel-body">
-          <form class="form-row" id="tx-form">
-            <select id="tx-type" class="select"><option value="buy">买入</option><option value="sell">卖出</option></select>
-            <input id="tx-amount" class="input" type="number" min="0" step="0.01" placeholder="金额（元）">
-            <input id="tx-time" class="input" type="datetime-local" value="${esc(nowLocal)}">
-            <button class="btn primary" type="submit">添加</button>
-          </form>
+        ${STATIC_MODE ? '' : `<a class="btn primary asset-primary" href="#/import/${encodeURIComponent(source || detail.source || '')}/${encodeURIComponent(detail.code)}">${materialIcon('screenshot_monitor', 'btn-icon')}导入支付宝截图</a>`}
+        <div class="asset-actions-row">
+          <button class="btn" data-action="portfolio-manual">${materialIcon('add', 'btn-icon')}手动添加</button>
         </div>
       </div>
-    </div>`;
+    </article>
+    <article class="card panel" id="manual-card">
+      <div class="panel-head">
+        <div class="panel-title-row">${panelIcon('edit_note')}<span class="panel-title">手动添加交易</span></div>
+      </div>
+      <div class="panel-body">${tradeFormHtml(nowLocal)}</div>
+    </article>`;
   }
 
   function fundInfoItems(detail) {
@@ -2103,7 +2238,7 @@
       })
       .join('');
 
-    if (sub) sub.textContent = `${state.range === 'ALL' ? '全部' : state.range} · ${int(rows.length)} 条`;
+    if (sub) sub.textContent = `${RANGE_LABELS[state.range] || state.range} · 共 ${int(rows.length)} 条`;
 
     pagination.innerHTML = `
       <span>第 ${state.page} / ${totalPages} 页 · 共 ${int(rows.length)} 条</span>
@@ -2128,6 +2263,187 @@
         input.value = '';
       });
     }
+  }
+
+  async function renderImportPage(source, code) {
+    if (STATIC_MODE) {
+      location.hash = '#/home';
+      return;
+    }
+    const root = view();
+    root.classList.add('view-import');
+    state.importSource = source;
+    state.importCode = code;
+    root.innerHTML = '<div class="loading">加载中…</div>';
+    let payload = null;
+    try {
+      payload = await loadFund(source, code);
+    } catch (_) {
+      payload = null;
+    }
+    const name = payload
+      ? displayName(payload.detail.info && payload.detail.info.name)
+      : code;
+    const head = `<div class="page-head detail-page-head">
+      <div>
+        <a class="back-link" href="#/fund/${encodeURIComponent(source)}/${encodeURIComponent(code)}">${materialIcon('arrow_back', 'btn-icon')}返回基金详情</a>
+        <h1 class="page-title">导入支付宝截图</h1>
+        <p class="page-sub">上传支付宝基金交易记录截图，核对 OCR 识别结果并选择目标基金代码入库</p>
+      </div>
+    </div>`;
+    let body;
+    if (state.importBusy) {
+      body = `<article class="card import-loading">
+        <span class="import-icon info"><span class="material-symbols-outlined" aria-hidden="true">document_scanner</span></span>
+        <h2>正在识别截图</h2>
+        <p>约需 30–60 秒，请勿关闭页面。正在解析交易类型、金额、时间与基金名称…</p>
+        <div class="import-progress">
+          <div class="import-track"><i style="width:65%"></i></div>
+          <div class="import-progress-row"><span>OCR 引擎解析中</span><span>65%</span></div>
+        </div>
+      </article>`;
+    } else if (state.importResult) {
+      body = importResultPageHtml(state.importResult, name);
+    } else {
+      body = `<article class="card import-empty">
+        <span class="import-icon info"><span class="material-symbols-outlined" aria-hidden="true">upload_file</span></span>
+        <h2>选择支付宝截图</h2>
+        <p>支持支付宝基金交易记录截图（PNG / JPG），识别后可逐条核对再入库。</p>
+        <button class="btn primary" data-action="import-pick">${materialIcon('upload_file', 'btn-icon')}选择文件</button>
+        <input type="file" id="import-file" accept="image/*" hidden>
+        <p class="import-note">导入依赖可选 OCR 组件；若未安装可返回基金详情使用手动录入。</p>
+      </article>`;
+    }
+    root.innerHTML = `${head}${body}`;
+    bindImportPage();
+  }
+
+  function importResultPageHtml(result, fundName) {
+    const best = (result.candidates && result.candidates[0] && result.candidates[0].code) || '';
+    const options = (result.candidates || [])
+      .map(
+        (item, index) =>
+          `<option value="${esc(item.code)}" ${index === 0 ? 'selected' : ''}>${esc(item.code)} · ${esc(item.name)}${index === 0 ? '（高匹配）' : ''}</option>`
+      )
+      .join('');
+    const valid = result.records.length;
+    const previewRows = result.records
+      .map(
+        (record) => `<div class="preview-row">
+          <span>${record.type === 'buy' ? '买入' : '卖出'} · ${esc(record.trade_time)}</span>
+          <span class="mono">${money(record.amount)}元</span>
+        </div>`
+      )
+      .join('');
+    const ignoredRow = result.ignored
+      ? `<div class="preview-row muted"><span>交易关闭 · 已忽略</span><span>${int(result.ignored)} 笔</span></div>`
+      : '';
+    const rows = result.records
+      .map(
+        (record, index) => `<tr>
+          <td><input type="checkbox" data-import-index="${index}" checked aria-label="选择第 ${index + 1} 条交易"></td>
+          <td><span class="pill type-${record.type}">${record.type === 'buy' ? '买入' : '卖出'}</span></td>
+          <td class="num">¥${money(record.amount)}</td>
+          <td class="num">${esc(record.trade_time)}</td>
+        </tr>`
+      )
+      .join('');
+    return `<div class="import-grid">
+      <article class="card import-preview">
+        <div class="import-head">
+          <h2>已上传截图</h2>
+          <span class="mono">${esc(state.importFileName || '未命名截图')}</span>
+        </div>
+        <div class="preview-box">
+          <div class="preview-head"><span>${esc(result.detected_name || fundName)}</span><span>交易记录</span></div>
+          ${previewRows}
+          ${ignoredRow}
+        </div>
+        <button class="btn import-reselect" data-action="import-pick">${materialIcon('upload_file', 'btn-icon')}重新选择截图</button>
+        <input type="file" id="import-file" accept="image/*" hidden>
+        <p class="import-note">导入依赖可选 OCR 组件；若未安装可返回基金详情使用手动录入。</p>
+      </article>
+
+      <article class="card import-result">
+        <div class="import-head">
+          <div class="panel-title-row">${panelIcon('fact_check')}<span class="panel-title">识别结果</span></div>
+          <div class="import-badges">
+            <span class="badge-flat info">有效交易 ${int(valid)} 笔</span>
+            ${result.ignored ? `<span class="badge-flat">已忽略交易关闭 ${int(result.ignored)} 笔</span>` : ''}
+          </div>
+          <p class="import-detected">识别到的基金名称：<b>${esc(result.detected_name || '未识别到基金名称')}</b></p>
+          <div class="import-form">
+            <label class="tx-field"><span>基金代码（可手动修改）</span>
+              <input id="import-code" class="input" maxlength="6" inputmode="numeric" value="${esc(best)}">
+            </label>
+            <label class="tx-field"><span>候选基金匹配</span>
+              <select id="import-candidate" class="select">${options}</select>
+            </label>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table import-table">
+            <thead><tr>
+              <th><input type="checkbox" id="import-select-all" checked aria-label="全选交易"></th>
+              <th>类型</th><th class="num">金额（元）</th><th class="num">交易时间</th>
+            </tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+        <footer class="import-foot">
+          <span id="import-selected-count">已勾选 ${int(valid)} 笔交易准备入库</span>
+          <span class="import-foot-actions">
+            <button class="btn" data-action="portfolio-import-cancel">取消</button>
+            <button class="btn primary" id="import-confirm-btn" data-action="portfolio-import-confirm">确认导入 (${int(valid)} 笔)</button>
+          </span>
+        </footer>
+      </article>
+    </div>`;
+  }
+
+  function updateImportSelection() {
+    const boxes = [...document.querySelectorAll('[data-import-index]')];
+    const checked = boxes.filter((box) => box.checked).length;
+    const count = document.getElementById('import-selected-count');
+    if (count) count.textContent = `已勾选 ${checked} 笔交易准备入库`;
+    const button = document.getElementById('import-confirm-btn');
+    if (button) button.textContent = `确认导入 (${checked} 笔)`;
+    const all = document.getElementById('import-select-all');
+    if (all) all.checked = checked === boxes.length && checked > 0;
+  }
+
+  function bindImportPage() {
+    const input = document.getElementById('import-file');
+    if (input) {
+      input.addEventListener('change', () => {
+        const file = input.files && input.files[0];
+        if (file) {
+          state.importFileName = file.name;
+          importScreenshot(file);
+        }
+        input.value = '';
+      });
+    }
+    const all = document.getElementById('import-select-all');
+    if (all) {
+      all.addEventListener('change', () => {
+        document.querySelectorAll('[data-import-index]').forEach((box) => {
+          box.checked = all.checked;
+        });
+        updateImportSelection();
+      });
+    }
+    document.querySelectorAll('[data-import-index]').forEach((box) => {
+      box.addEventListener('change', updateImportSelection);
+    });
+    const candidate = document.getElementById('import-candidate');
+    if (candidate) {
+      candidate.addEventListener('change', () => {
+        const codeInput = document.getElementById('import-code');
+        if (codeInput) codeInput.value = candidate.value;
+      });
+    }
+    updateImportSelection();
   }
 
   function renderImportPanel() {
@@ -2198,7 +2514,9 @@
     if (!file) return;
     state.importBusy = true;
     state.importResult = null;
-    renderImportPanel();
+    const onImportPage = currentRoute().name === 'import';
+    if (onImportPage) await renderImportPage(state.importSource, state.importCode);
+    else renderImportPanel();
     const form = new FormData();
     form.append('file', file);
     try {
@@ -2218,7 +2536,8 @@
       toast(error.message, 'error');
     } finally {
       state.importBusy = false;
-      renderImportPanel();
+      if (onImportPage) await renderImportPage(state.importSource, state.importCode);
+      else renderImportPanel();
     }
   }
 
@@ -2257,7 +2576,12 @@
       );
       state.importResult = null;
       state.portfolioCode = code;
-      await reloadFundView();
+      const backToFund = `#/fund/${encodeURIComponent(state.importSource || (state.fund && state.fund.source) || 'eastmoney')}/${encodeURIComponent(code)}`;
+      if (currentRoute().name === 'import') {
+        location.hash = backToFund;
+      } else {
+        await reloadFundView();
+      }
     } catch (error) {
       toast(error.message, 'error');
     }
@@ -2547,8 +2871,8 @@
             bottom: 8,
             borderColor: 'transparent',
             backgroundColor: tokens.panel2,
-            fillerColor: 'rgba(46, 170, 220, .10)',
-            handleStyle: { color: '#787774' },
+            fillerColor: 'rgba(59, 130, 246, .10)',
+            handleStyle: { color: '#6a707e' },
             textStyle: { color: tokens.muted, fontSize: 10 },
           }]
           : []),
@@ -2767,57 +3091,68 @@
       <div class="settings-section">
         <div class="panel-head compact-head">
           <span class="panel-title">当前数据源</span>
-          <span class="panel-sub">首页与基金详情使用选中的这一个数据源</span>
         </div>
         <div class="source-checks">
           ${data.available_sources
             .map(
               (source) => `<label class="check-chip">
                 <input type="radio" name="active-source" value="${esc(source.name)}" ${data.active_source === source.name ? 'checked' : ''}>
-                <span class="dot ${esc(source.name)}"></span>${esc(source.label)}
+                <span class="dot ${esc(source.name)}"></span>${esc(source.label)} (${esc(source.name)})
               </label>`
             )
             .join('')}
         </div>
       </div>
 
-      <div class="card panel">
+      <div class="card panel pool-card">
         <div class="panel-head">
-          <span class="panel-title">基金池</span>
-          <span class="panel-sub">保存后写入 config.yaml</span>
-          <div class="panel-actions"><span class="pill" id="pool-state">已保存</span></div>
+          <div class="panel-title-row"><span class="panel-title">基金池</span><span class="badge-flat info" id="pool-state">已保存</span></div>
+          <span class="panel-sub">同步时若基金缺少基础信息，会自动补拉一次</span>
         </div>
         <div class="panel-body">
           <div class="pool-chips" id="pool-chips"></div>
-          <div class="form-row" style="margin-top:12px">
-            <input id="pool-input" class="input" maxlength="6" placeholder="输入 6 位基金代码" inputmode="numeric">
-            <button class="btn" id="pool-add">添加</button>
-            <button class="btn primary" id="pool-save">保存基金池</button>
-            <button class="btn" id="pool-save-sync">保存并增量拉取</button>
+          <div class="pool-foot">
+            <div class="form-row">
+              <input id="pool-input" class="input pool-input" maxlength="6" placeholder="输入 6 位基金代码" inputmode="numeric">
+              <button class="btn" id="pool-add">添加</button>
+            </div>
+            <div class="form-row">
+              <button class="btn" id="pool-save">保存基金池</button>
+              <button class="btn primary" id="pool-save-sync">保存并增量拉取</button>
+            </div>
           </div>
-          <div class="hint-line">提示：同步时若某只基金还没有基础信息，会自动补拉一次。</div>
         </div>
       </div>
 
       <div class="card panel">
         <div class="panel-head">
-          <span class="panel-title">一键同步</span>
-          <span class="panel-sub">后台执行，关闭弹窗不中断</span>
+          <div class="panel-title-row"><span class="panel-title">一键同步</span></div>
+          <span class="panel-sub">增量回补最近 ${data.incremental.overlap_days} 天；全量重新翻完所有历史页</span>
         </div>
         <div class="panel-body">
-          <div class="form-row">
-            <div class="seg" id="sync-mode">
-              <button data-sync-mode="incremental" class="active">增量更新</button>
-              <button data-sync-mode="full">全量拉取</button>
+          <div class="sync-grid">
+            <div class="sync-field">
+              <span class="sync-label">同步模式</span>
+              <div class="seg" id="sync-mode">
+                <button data-sync-mode="incremental" class="active">增量更新</button>
+                <button data-sync-mode="full">全量拉取</button>
+              </div>
             </div>
-            <select id="sync-scope" class="select">
-              <option value="pool">基金池</option>
-              <option value="local">全部本地基金</option>
-            </select>
-            <div class="source-checks" id="sync-sources">${sourceChecks}</div>
-            <button class="btn primary" id="sync-start">开始同步</button>
+            <div class="sync-field">
+              <span class="sync-label">同步范围</span>
+              <div class="seg" id="sync-scope">
+                <button data-sync-scope="pool" class="active">基金池</button>
+                <button data-sync-scope="local">全部本地基金</button>
+              </div>
+            </div>
+            <div class="sync-field">
+              <span class="sync-label">目标数据源</span>
+              <div class="source-checks" id="sync-sources">${sourceChecks}</div>
+            </div>
           </div>
-          <div class="hint-line">增量会回补最近 ${data.incremental.overlap_days} 天；全量会重新翻完所有历史页。</div>
+          <div class="sync-foot">
+            <button class="btn primary" id="sync-start">${materialIcon('play_arrow', 'btn-icon')}开始同步</button>
+          </div>
         </div>
         <div id="job-panel"></div>
       </div>`;
@@ -2899,17 +3234,19 @@
     const container = document.getElementById('pool-chips');
     const badge = document.getElementById('pool-state');
     if (container) {
+      const nameByCode = new Map(allFunds().map((fund) => [fund.code, fund.name]));
       container.innerHTML = state.pool.length
         ? state.pool
-          .map(
-            (code) => `<span class="pool-chip">${esc(code)}<button data-action="pool-remove" data-code="${esc(code)}" title="移除">×</button></span>`
-          )
+          .map((code) => {
+            const name = nameByCode.get(code);
+            return `<span class="pool-chip"><span class="pool-chip-code">${esc(code)}</span><span class="pool-chip-name">${name ? esc(displayName(name)) : '新添加基金'}</span><button data-action="pool-remove" data-code="${esc(code)}" title="移除">×</button></span>`;
+          })
           .join('')
         : '<span class="muted-inline">基金池为空，添加代码后保存</span>';
     }
     if (badge) {
       badge.textContent = state.poolDirty ? '未保存' : '已保存';
-      badge.className = `pill ${state.poolDirty ? 'status-待更新' : 'status-ok'}`;
+      badge.className = `badge-flat ${state.poolDirty ? 'warn' : 'info'}`;
     }
   }
 
@@ -2993,13 +3330,28 @@
     if (saveSync) saveSync.addEventListener('click', () => savePool(true));
     const start = document.getElementById('sync-start');
     if (start) start.addEventListener('click', startSync);
+
+    root.querySelectorAll('[data-sync-mode]').forEach((button) => {
+      button.addEventListener('click', () => {
+        root.querySelectorAll('[data-sync-mode]').forEach((item) => {
+          item.classList.toggle('active', item === button);
+        });
+      });
+    });
+    root.querySelectorAll('[data-sync-scope]').forEach((button) => {
+      button.addEventListener('click', () => {
+        root.querySelectorAll('[data-sync-scope]').forEach((item) => {
+          item.classList.toggle('active', item === button);
+        });
+      });
+    });
   }
 
   async function startSync() {
     const active = document.querySelector('[data-sync-mode].active');
     const mode = active ? active.dataset.syncMode : 'incremental';
-    const scopeEl = document.getElementById('sync-scope');
-    const scope = scopeEl ? scopeEl.value : 'pool';
+    const scopeActive = document.querySelector('#sync-scope [data-sync-scope].active');
+    const scope = scopeActive ? scopeActive.dataset.syncScope : 'pool';
     const sources = [...document.querySelectorAll('#sync-sources input:checked')].map(
       (input) => input.value
     );
@@ -3243,14 +3595,20 @@
   }
 
   /* --------------------------------------------------------------- login */
+  function showLoginError(message) {
+    const errorNode = document.getElementById('login-error');
+    if (!errorNode) return;
+    errorNode.textContent = message || '';
+    errorNode.hidden = !message;
+  }
+
   async function handleLogin(event) {
     event.preventDefault();
     const email = (document.getElementById('login-email').value || '').trim();
     const password = document.getElementById('login-password').value || '';
-    const errorNode = document.getElementById('login-error');
-    if (errorNode) errorNode.textContent = '';
+    showLoginError('');
     if (!email || !password) {
-      if (errorNode) errorNode.textContent = '请输入邮箱和密码';
+      showLoginError('请输入邮箱和密码');
       return;
     }
     const form = event.target;
@@ -3266,11 +3624,14 @@
       state.homeTrend = null;
       renderHeader();
       toast('登录成功', 'success');
-      const here = currentRoute();
-      if (here.name === 'fund') await route();
-      else await renderHome();
+      await route();
     } catch (error) {
-      if (errorNode) errorNode.textContent = error.message || '登录失败';
+      const raw = (error && error.message) || '';
+      showLoginError(
+        /invalid login credentials|invalid_grant/i.test(raw)
+          ? '邮箱或密码不正确，请重试。'
+          : raw || '登录失败'
+      );
     } finally {
       if (button) button.disabled = false;
     }
@@ -3294,6 +3655,30 @@
   function handleAction(action, dataset) {
     if (action === 'modal-close') {
       closeSettings();
+      return true;
+    }
+    if (action === 'import-pick') {
+      const input = document.getElementById('import-file');
+      if (input) input.click();
+      return true;
+    }
+    if (action === 'tx-type') {
+      const type = dataset.type === 'sell' ? 'sell' : 'buy';
+      const input = document.getElementById('tx-type');
+      if (input) input.value = type;
+      document.querySelectorAll('.tx-type-toggle button').forEach((button) => {
+        button.classList.toggle('active', button.dataset.type === type);
+      });
+      return true;
+    }
+    if (action === 'toggle-password') {
+      const input = document.getElementById('login-password');
+      if (input) {
+        const reveal = input.type === 'password';
+        input.type = reveal ? 'text' : 'password';
+        const icon = document.querySelector('.auth-reveal .material-symbols-outlined');
+        if (icon) icon.textContent = reveal ? 'visibility_off' : 'visibility';
+      }
       return true;
     }
     if (action === 'open-status') {
@@ -3341,7 +3726,11 @@
     }
     if (action === 'portfolio-import-cancel') {
       state.importResult = null;
-      renderImportPanel();
+      if (currentRoute().name === 'import') {
+        location.hash = `#/fund/${encodeURIComponent(state.importSource)}/${encodeURIComponent(state.importCode)}`;
+      } else {
+        renderImportPanel();
+      }
       return true;
     }
     if (action === 'portfolio-manual') {
@@ -3479,6 +3868,13 @@
     });
 
     view().addEventListener('click', handleViewClick);
+    view().addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      const row = event.target.closest('[data-href]');
+      if (!row || event.target.closest('a, button, input, select, textarea')) return;
+      event.preventDefault();
+      location.hash = row.dataset.href;
+    });
     view().addEventListener('submit', handleFormSubmit);
     document.getElementById('settings-modal').addEventListener('click', (event) => {
       const action = event.target.closest('[data-action]');

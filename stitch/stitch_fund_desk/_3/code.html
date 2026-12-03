@@ -1,0 +1,533 @@
+<!DOCTYPE html><html lang="zh-CN"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>设置中心 — 基金数据台</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'gain': '#DC2626',
+        'on-gain': '#FFFFFF',
+        'gain-container': '#FEF2F2',
+        'on-gain-container': '#991B1B',
+        'loss': '#15803D',
+        'on-loss': '#FFFFFF',
+        'loss-container': '#ECFDF5',
+        'on-loss-container': '#166534',
+        'warning': '#D97706',
+        'on-warning': '#2A2A2A',
+        'warning-container': '#FFFBEB',
+        'on-warning-container': '#92400E',
+        'info': '#2563EB',
+        'on-info': '#FFFFFF',
+        'info-container': '#EFF6FF',
+        'on-info-container': '#1E40AF',
+        'light-primary': '#18181B',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#F4F4F5',
+        'light-on-primary-container': '#18181B',
+        'light-secondary': '#52525B',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#F4F4F5',
+        'light-on-secondary-container': '#3F3F46',
+        'light-tertiary': '#3F3F46',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#E4E4E7',
+        'light-on-tertiary-container': '#27272A',
+        'light-error': '#DC2626',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FEF2F2',
+        'light-on-error-container': '#991B1B',
+        'light-background': '#F9FAFB',
+        'light-on-background': '#111827',
+        'light-surface': '#F9FAFB',
+        'light-surface-dim': '#F3F4F6',
+        'light-surface-bright': '#FFFFFF',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F9FAFB',
+        'light-surface-container': '#F3F4F6',
+        'light-surface-container-high': '#E5E7EB',
+        'light-surface-container-highest': '#D1D5DB',
+        'light-on-surface': '#111827',
+        'light-surface-variant': '#F3F4F6',
+        'light-on-surface-variant': '#6A707E',
+        'light-outline': '#9CA3AF',
+        'light-outline-variant': '#E5E7EB',
+        'light-inverse-surface': '#18181B',
+        'light-inverse-on-surface': '#FAFAFA',
+        'light-inverse-primary': '#E4E4E7',
+        'light-shadow': '#000000',
+        'light-scrim': '#000000',
+        'dark-primary': '#FAFAFA',
+        'dark-on-primary': '#18181B',
+        'dark-primary-container': '#27272A',
+        'dark-on-primary-container': '#FAFAFA',
+        'dark-secondary': '#A1A1AA',
+        'dark-on-secondary': '#18181B',
+        'dark-secondary-container': '#27272A',
+        'dark-on-secondary-container': '#D4D4D8',
+        'dark-tertiary': '#D4D4D8',
+        'dark-on-tertiary': '#18181B',
+        'dark-tertiary-container': '#3F3F46',
+        'dark-on-tertiary-container': '#E4E4E7',
+        'dark-error': '#F87171',
+        'dark-on-error': '#450A0A',
+        'dark-error-container': '#7F1D1D',
+        'dark-on-error-container': '#FEE2E2',
+        'dark-background': '#09090B',
+        'dark-on-background': '#FAFAFA',
+        'dark-surface': '#09090B',
+        'dark-surface-dim': '#09090B',
+        'dark-surface-bright': '#27272A',
+        'dark-surface-container-lowest': '#111113',
+        'dark-surface-container-low': '#18181B',
+        'dark-surface-container': '#27272A',
+        'dark-surface-container-high': '#3F3F46',
+        'dark-surface-container-highest': '#52525B',
+        'dark-on-surface': '#FAFAFA',
+        'dark-surface-variant': '#27272A',
+        'dark-on-surface-variant': '#A1A1AA',
+        'dark-outline': '#71717A',
+        'dark-outline-variant': '#27272A',
+        'dark-inverse-surface': '#FAFAFA',
+        'dark-inverse-on-surface': '#18181B',
+        'dark-inverse-primary': '#18181B',
+        'dark-shadow': '#000000',
+        'dark-scrim': '#000000',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Baskervville"', 'sans-serif'],
+        'headline': ['"Baskervville"', 'sans-serif'],
+        'title': ['"PT Sans"', 'sans-serif'],
+        'body': ['"PT Sans"', 'sans-serif'],
+        'label': ['"PT Sans"', 'sans-serif'],
+        'mono': ['"Source Code Pro"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '400' }],
+        'display-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '400' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '400' }],
+        'headline-md': ['20px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '400' }],
+        'title-lg': ['18px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '700' }],
+        'title-md': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '700' }],
+        'body-lg': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '700' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '700' }],
+        'label-sm': ['11px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '700' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '200ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Baskervville:ital@0;1&amp;family=PT+Sans:wght@400;700&amp;family=Source+Code+Pro:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+  </style>
+</head>
+<body class="bg-light-surface text-light-on-surface font-body antialiased">
+  <div class="min-h-[1024px] relative flex flex-col bg-light-surface" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- 背景底层（首页上下文轮廓） -->
+    <header aria-hidden="true" class="bg-light-surface-container-lowest border-b border-light-outline-variant">
+      <div class="max-w-[1440px] mx-auto px-gutter-lg sm:px-page-margin h-16 flex items-center justify-between">
+        <div class="flex items-center gap-gutter-md">
+          <span class="w-9 h-9 rounded bg-light-primary text-light-on-primary flex items-center justify-center">
+            <span class="material-symbols-outlined text-[20px]">show_chart</span>
+          </span>
+          <span class="font-title text-title-md text-light-on-surface">基金数据台</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- 遮罩与设置中心弹窗 -->
+    <div class="fixed inset-0 z-40 bg-light-scrim/40 flex items-center justify-center sm:p-gutter-xl">
+      <div role="dialog" aria-modal="true" aria-labelledby="settings-title" class="w-full h-full sm:h-auto sm:max-h-[921px] sm:max-w-4xl bg-light-surface-container-lowest sm:border sm:border-light-outline-variant sm:rounded-md shadow-xl flex flex-col overflow-hidden" data-stitch-vh="sm:max-h-[921px]===sm:max-h-[90vh]">
+        <!-- 2.2 标题区 -->
+        <header class="px-gutter-lg sm:px-gutter-xl py-gutter-lg border-b border-light-outline-variant flex items-start justify-between gap-gutter-md shrink-0">
+          <div>
+            <h1 id="settings-title" class="font-headline text-headline-lg text-light-on-surface" data-design-text-token="headline-lg">设置中心</h1>
+            <p class="font-body text-body-sm text-light-on-surface-variant mt-0.5" data-design-text-token="body-sm">
+              当前数据源：<span id="current-source-label" class="font-label text-label-md text-light-on-surface">天天基金 (eastmoney)</span>
+            </p>
+          </div>
+          <a href="#/home" aria-label="关闭设置中心" class="inline-flex items-center justify-center w-9 h-9 rounded bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface hover:bg-light-surface-container transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">close</span>
+          </a>
+        </header>
+
+        <!-- 2.2 固定标签栏 -->
+        <nav aria-label="设置标签页" class="px-gutter-lg sm:px-gutter-xl border-b border-light-outline-variant bg-light-surface-container-low shrink-0">
+          <div role="tablist" class="flex flex-wrap items-center gap-gutter-xs py-gutter-sm">
+            <button role="tab" id="tab-pool" aria-selected="true" aria-controls="panel-pool" tabindex="0" class="settings-tab px-gutter-md py-1.5 rounded bg-light-primary text-light-on-primary font-label text-label-md transition-colors duration-state-change">
+              <span data-design-text-token="label-md">基金池与同步</span>
+            </button>
+            <button role="tab" id="tab-storage" aria-selected="false" aria-controls="panel-storage" tabindex="-1" class="settings-tab px-gutter-md py-1.5 rounded text-light-on-surface-variant font-label text-label-md hover:bg-light-surface-container transition-colors duration-state-change">
+              <span data-design-text-token="label-md">数据源与存储</span>
+            </button>
+            <button role="tab" id="tab-compare" aria-selected="false" aria-controls="panel-compare" tabindex="-1" class="settings-tab px-gutter-md py-1.5 rounded text-light-on-surface-variant font-label text-label-md hover:bg-light-surface-container transition-colors duration-state-change">
+              <span data-design-text-token="label-md">数据源对比</span>
+            </button>
+            <button role="tab" id="tab-status" aria-selected="false" aria-controls="panel-status" tabindex="-1" class="settings-tab px-gutter-md py-1.5 rounded text-light-on-surface-variant font-label text-label-md hover:bg-light-surface-container transition-colors duration-state-change">
+              <span data-design-text-token="label-md">同步状态</span>
+            </button>
+          </div>
+        </nav>
+
+        <!-- 独立滚动内容区 -->
+        <div class="flex-1 overflow-y-auto p-gutter-lg sm:p-gutter-xl flex flex-col gap-gutter-xl">
+
+          <!-- 5.1 标签页 1：基金池与同步 -->
+          <section role="tabpanel" id="panel-pool" aria-labelledby="tab-pool" class="settings-panel flex flex-col gap-gutter-xl">
+
+            <!-- 当前数据源单选 -->
+            <div class="flex flex-col gap-gutter-sm">
+              <h2 class="font-title text-title-md text-light-on-surface" data-design-text-token="title-md">当前数据源</h2>
+              <div class="flex flex-wrap items-center gap-gutter-sm">
+                <button type="button" data-source="天天基金 (eastmoney)" class="source-pill inline-flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded border border-light-primary bg-light-primary-container text-light-on-surface font-label text-label-md">
+                  <span class="w-2 h-2 rounded-full bg-info" aria-hidden="true"></span>
+                  <span>天天基金 (eastmoney)</span>
+                </button>
+                <button type="button" data-source="蛋卷基金 (danjuan)" class="source-pill inline-flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface-variant font-label text-label-md hover:bg-light-surface-container">
+                  <span class="w-2 h-2 rounded-full bg-warning" aria-hidden="true"></span>
+                  <span>蛋卷基金 (danjuan)</span>
+                </button>
+                <button type="button" data-source="好买基金 (howbuy)" class="source-pill inline-flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface-variant font-label text-label-md hover:bg-light-surface-container">
+                  <span class="w-2 h-2 rounded-full bg-gain" aria-hidden="true"></span>
+                  <span>好买基金 (howbuy)</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- 基金池管理 -->
+            <div class="p-gutter-lg rounded-md border border-light-outline-variant bg-light-surface-container-low flex flex-col gap-gutter-md">
+              <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+                <div class="flex items-center gap-gutter-sm">
+                  <h2 class="font-title text-title-md text-light-on-surface" data-design-text-token="title-md">基金池</h2>
+                  <span id="pool-save-badge" class="px-gutter-sm py-0.5 rounded-full bg-info-container text-on-info-container font-label text-label-sm">已保存</span>
+                </div>
+                <span class="font-body text-body-sm text-light-on-surface-variant">同步时若基金缺少基础信息，会自动补拉一次</span>
+              </div>
+
+              <!-- 已添加代码标签列表 -->
+              <div id="pool-chips" class="flex flex-wrap items-center gap-gutter-sm">
+                <!-- 由脚本渲染 -->
+              </div>
+
+              <!-- 添加代码与保存操作 -->
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md pt-gutter-sm border-t border-light-outline-variant">
+                <div class="flex items-center gap-gutter-sm">
+                  <input id="pool-code-input" type="text" maxlength="6" placeholder="输入 6 位基金代码" aria-label="输入 6 位基金代码" class="w-40 rounded border border-light-outline-variant bg-light-surface-container-lowest font-mono text-mono-md text-light-on-surface px-gutter-md py-1.5 focus:border-light-primary focus:ring-0">
+                  <button id="btn-add-code" type="button" class="px-gutter-md py-1.5 rounded bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface font-label text-label-md hover:bg-light-surface-container">
+                    添加
+                  </button>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-gutter-sm">
+                  <button id="btn-save-pool" type="button" class="px-gutter-md py-1.5 rounded bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface font-label text-label-md hover:bg-light-surface-container">
+                    保存基金池
+                  </button>
+                  <button type="button" class="px-gutter-lg py-1.5 rounded bg-light-primary text-light-on-primary font-label text-label-md hover:opacity-90">
+                    保存并增量拉取
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 一键同步 -->
+            <div class="p-gutter-lg rounded-md border border-light-outline-variant bg-light-surface-container-lowest flex flex-col gap-gutter-md">
+              <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+                <h2 class="font-title text-title-md text-light-on-surface" data-design-text-token="title-md">一键同步</h2>
+                <span class="font-body text-body-sm text-light-on-surface-variant">增量回补最近 7 天；全量重新翻完所有历史页</span>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-gutter-md">
+                <div class="flex flex-col gap-gutter-xs">
+                  <span class="font-label text-label-md text-light-on-surface-variant">同步模式</span>
+                  <div class="grid grid-cols-2 gap-gutter-xs p-1 rounded bg-light-surface-container">
+                    <button type="button" class="py-1 rounded-sm bg-light-surface-container-lowest text-light-on-surface font-label text-label-md shadow-sm">增量更新</button>
+                    <button type="button" class="py-1 rounded-sm text-light-on-surface-variant font-label text-label-md">全量拉取</button>
+                  </div>
+                </div>
+                <div class="flex flex-col gap-gutter-xs">
+                  <span class="font-label text-label-md text-light-on-surface-variant">同步范围</span>
+                  <div class="grid grid-cols-2 gap-gutter-xs p-1 rounded bg-light-surface-container">
+                    <button type="button" class="py-1 rounded-sm bg-light-surface-container-lowest text-light-on-surface font-label text-label-md shadow-sm">基金池</button>
+                    <button type="button" class="py-1 rounded-sm text-light-on-surface-variant font-label text-label-md">全部本地基金</button>
+                  </div>
+                </div>
+                <div class="flex flex-col gap-gutter-xs">
+                  <span class="font-label text-label-md text-light-on-surface-variant">目标数据源</span>
+                  <div class="flex flex-wrap items-center gap-gutter-md pt-1.5 font-body text-body-sm">
+                    <label class="inline-flex items-center gap-1.5"><input type="checkbox" checked class="rounded border-light-outline text-light-primary focus:ring-0"> 天天</label>
+                    <label class="inline-flex items-center gap-1.5"><input type="checkbox" checked class="rounded border-light-outline text-light-primary focus:ring-0"> 蛋卷</label>
+                    <label class="inline-flex items-center gap-1.5"><input type="checkbox" class="rounded border-light-outline text-light-primary focus:ring-0"> 好买</label>
+                  </div>
+                </div>
+              </div>
+
+              <div class="flex flex-wrap items-center justify-between gap-gutter-sm pt-gutter-sm border-t border-light-outline-variant">
+                <div class="flex items-center gap-gutter-sm font-body text-body-sm text-light-on-surface-variant tabular-nums">
+                  <span class="px-gutter-sm py-0.5 rounded-full bg-info-container text-on-info-container font-label text-label-sm shrink-0">已完成</span>
+                  <span>最近任务：8/8 成功 · 新增 8 条 · 耗时 4.2s</span>
+                </div>
+                <button type="button" class="inline-flex items-center gap-gutter-xs px-gutter-lg py-gutter-sm rounded bg-light-primary text-light-on-primary font-label text-label-lg hover:opacity-90 shrink-0">
+                  <span class="material-symbols-outlined text-[18px]" aria-hidden="true">play_arrow</span>
+                  <span>开始同步</span>
+                </button>
+              </div>
+            </div>
+
+          </section>
+
+          <!-- 5.2 标签页 2：数据源与存储 -->
+          <section role="tabpanel" id="panel-storage" aria-labelledby="tab-storage" class="settings-panel hidden flex flex-col gap-gutter-xl">
+            <!-- 数据源与存储表 -->
+            <div class="flex flex-col gap-gutter-sm">
+              <h2 class="font-title text-title-md text-light-on-surface">数据源与存储</h2>
+              <div class="border border-light-outline-variant rounded-md overflow-x-auto">
+                <table class="w-full text-left border-collapse tabular-nums">
+                  <thead>
+                    <tr class="border-b border-light-outline-variant bg-light-surface-container-low font-label text-label-md text-light-on-surface-variant">
+                      <th class="py-gutter-sm px-gutter-md">数据源</th>
+                      <th class="py-gutter-sm px-gutter-md">状态</th>
+                      <th class="py-gutter-sm px-gutter-md text-right">基金数</th>
+                      <th class="py-gutter-sm px-gutter-md text-right">净值记录</th>
+                      <th class="py-gutter-sm px-gutter-md text-right">文件大小</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-light-outline-variant font-body text-body-sm">
+                    <tr>
+                      <td class="py-gutter-sm px-gutter-md font-bold">天天基金 (eastmoney)</td>
+                      <td class="py-gutter-sm px-gutter-md"><span class="px-2 py-0.5 rounded-full bg-info-container text-on-info-container font-label text-label-sm">已就绪</span></td>
+                      <td class="py-gutter-sm px-gutter-md text-right font-mono">8</td>
+                      <td class="py-gutter-sm px-gutter-md text-right font-mono">12,480</td>
+                      <td class="py-gutter-sm px-gutter-md text-right font-mono">3.4 MB</td>
+                    </tr>
+                    <tr>
+                      <td class="py-gutter-sm px-gutter-md font-bold">蛋卷基金 (danjuan)</td>
+                      <td class="py-gutter-sm px-gutter-md"><span class="px-2 py-0.5 rounded-full bg-info-container text-on-info-container font-label text-label-sm">已就绪</span></td>
+                      <td class="py-gutter-sm px-gutter-md text-right font-mono">6</td>
+                      <td class="py-gutter-sm px-gutter-md text-right font-mono">8,920</td>
+                      <td class="py-gutter-sm px-gutter-md text-right font-mono">2.1 MB</td>
+                    </tr>
+                    <tr>
+                      <td class="py-gutter-sm px-gutter-md font-bold">好买基金 (howbuy)</td>
+                      <td class="py-gutter-sm px-gutter-md"><span class="px-2 py-0.5 rounded-full bg-light-surface-container text-light-on-surface-variant font-label text-label-sm">无数据</span></td>
+                      <td class="py-gutter-sm px-gutter-md text-right font-mono">0</td>
+                      <td class="py-gutter-sm px-gutter-md text-right font-mono">0</td>
+                      <td class="py-gutter-sm px-gutter-md text-right font-mono">0 B</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- 运行参数 -->
+            <div class="flex flex-col gap-gutter-sm">
+              <h2 class="font-title text-title-md text-light-on-surface">运行参数</h2>
+              <div class="grid grid-cols-2 sm:grid-cols-3 gap-gutter-md p-gutter-lg rounded-md border border-light-outline-variant bg-light-surface-container-low font-body text-body-sm tabular-nums">
+                <div><span class="text-light-on-surface-variant block">配置文件</span><span class="font-mono text-mono-sm">config.yaml</span></div>
+                <div><span class="text-light-on-surface-variant block">数据目录</span><span class="font-mono text-mono-sm">./data</span></div>
+                <div><span class="text-light-on-surface-variant block">预期交易日</span><span class="font-mono text-mono-sm">2026-12-02</span></div>
+                <div><span class="text-light-on-surface-variant block">请求超时</span><span class="font-mono text-mono-sm">15s</span></div>
+                <div><span class="text-light-on-surface-variant block">增量回补</span><span class="font-mono text-mono-sm">最近 7 天</span></div>
+                <div><span class="text-light-on-surface-variant block">限速 / 并发</span><span class="font-mono text-mono-sm">3 req/s · 2 线程</span></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 5.3 标签页 3：数据源对比 -->
+          <section role="tabpanel" id="panel-compare" aria-labelledby="tab-compare" class="settings-panel hidden flex flex-col gap-gutter-xl">
+            <div class="flex flex-wrap items-center justify-between gap-gutter-md">
+              <div class="flex items-center gap-gutter-sm">
+                <input type="text" value="005827" aria-label="对比基金代码" class="w-32 rounded border border-light-outline-variant bg-light-surface-container-lowest font-mono text-mono-md px-gutter-md py-1.5 focus:border-light-primary focus:ring-0">
+                <button type="button" class="px-gutter-lg py-1.5 rounded bg-light-primary text-light-on-primary font-label text-label-md">对比</button>
+              </div>
+              <span class="font-body text-body-sm text-light-on-surface-variant">收益率以各源自身最早净值为基准</span>
+            </div>
+
+            <div class="p-gutter-lg rounded-md border border-light-outline-variant bg-light-surface-container-lowest flex flex-col gap-gutter-md">
+              <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+                <div class="flex items-center gap-gutter-sm">
+                  <h3 class="font-title text-title-md text-light-on-surface">005827 累计收益率对比</h3>
+                  <span class="px-gutter-sm py-0.5 rounded-full bg-info-container text-on-info-container font-label text-label-sm">数据一致</span>
+                </div>
+                <span class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">共同交易日 1,420 天</span>
+              </div>
+
+              <svg viewBox="0 0 640 160" class="w-full h-40 overflow-visible" role="img" aria-label="数据源累计收益率对比曲线">
+                <g stroke="#E5E7EB" stroke-width="1" stroke-dasharray="3 3">
+                  <line x1="0" y1="20" x2="640" y2="20"></line>
+                  <line x1="0" y1="80" x2="640" y2="80"></line>
+                  <line x1="0" y1="140" x2="640" y2="140"></line>
+                </g>
+                <path d="M 0 120 L 128 104 L 256 88 L 384 96 L 512 52 L 640 28" fill="none" stroke="#18181B" stroke-width="2"></path>
+                <path d="M 0 120 L 128 105 L 256 89 L 384 95 L 512 53 L 640 29" fill="none" stroke="#2563EB" stroke-width="1.5" stroke-dasharray="4 3"></path>
+              </svg>
+
+              <p class="font-body text-body-sm text-light-on-surface-variant">
+                偏差为与基准源在共同交易日上的最大相对差异，正常四舍五入误差一般在 0.1% 内。
+              </p>
+            </div>
+          </section>
+
+          <!-- 5.4 标签页 4：同步状态 -->
+          <section role="tabpanel" id="panel-status" aria-labelledby="tab-status" class="settings-panel hidden flex flex-col gap-gutter-lg">
+            <div class="p-gutter-md rounded bg-light-surface-container-low border border-light-outline-variant font-body text-body-sm text-light-on-surface-variant tabular-nums">
+              预期最新交易日：<span class="font-mono text-light-on-surface">2026-12-02</span>（20:00 前按上一交易日计算，未内置节假日表）
+            </div>
+
+            <div class="p-gutter-lg rounded-md border border-light-outline-variant flex flex-col gap-gutter-md">
+              <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+                <div class="flex items-center gap-gutter-sm">
+                  <span class="px-gutter-sm py-0.5 rounded-full bg-info-container text-on-info-container font-label text-label-sm">成功</span>
+                  <span class="font-title text-title-md text-light-on-surface">增量更新 · 8 / 8 完成</span>
+                </div>
+                <span class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">新增 8 · 更新 0</span>
+              </div>
+              <div class="w-full h-2 rounded-full bg-light-surface-container overflow-hidden">
+                <div class="h-full bg-light-primary rounded-full" style="width: 100%"></div>
+              </div>
+            </div>
+          </section>
+
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    const POOL_CODES = [
+      { code: '005827', name: '易方达蓝筹精选' },
+      { code: '003095', name: '中欧医疗健康A' },
+      { code: '110020', name: '易方达沪深300' },
+      { code: '161725', name: '招商中证白酒' },
+      { code: '163406', name: '兴全合润混合' },
+      { code: '270042', name: '广发纳斯达克' }
+    ];
+
+    function renderPoolChips() {
+      const el = document.getElementById('pool-chips');
+      el.innerHTML = POOL_CODES.map((item, idx) => `
+        <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-1 rounded bg-light-surface-container-lowest border border-light-outline-variant font-mono text-mono-sm text-light-on-surface">
+          <span>${item.code}</span>
+          <span class="font-body text-body-sm text-light-on-surface-variant">${item.name}</span>
+          <button type="button" aria-label="移除 ${item.code}" data-idx="${idx}" class="remove-chip text-light-on-surface-variant hover:text-gain ml-0.5">×</button>
+        </span>
+      `).join('');
+
+      document.querySelectorAll('.remove-chip').forEach(btn => {
+        btn.addEventListener('click', () => {
+          POOL_CODES.splice(Number(btn.dataset.idx), 1);
+          markUnsaved();
+          renderPoolChips();
+        });
+      });
+    }
+
+    function markUnsaved() {
+      const b = document.getElementById('pool-save-badge');
+      b.textContent = '未保存';
+      b.className = 'px-gutter-sm py-0.5 rounded-full bg-warning-container text-on-warning-container font-label text-label-sm';
+    }
+
+    document.getElementById('btn-add-code').addEventListener('click', () => {
+      const input = document.getElementById('pool-code-input');
+      const code = input.value.trim();
+      if (/^\d{6}$/.test(code)) {
+        POOL_CODES.push({ code, name: '新添加基金' });
+        input.value = '';
+        markUnsaved();
+        renderPoolChips();
+      }
+    });
+
+    document.getElementById('btn-save-pool').addEventListener('click', () => {
+      const b = document.getElementById('pool-save-badge');
+      b.textContent = '已保存';
+      b.className = 'px-gutter-sm py-0.5 rounded-full bg-info-container text-on-info-container font-label text-label-sm';
+    });
+
+    document.querySelectorAll('.source-pill').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.source-pill').forEach(p => {
+          p.className = 'source-pill inline-flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface-variant font-label text-label-md hover:bg-light-surface-container';
+        });
+        btn.className = 'source-pill inline-flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded border border-light-primary bg-light-primary-container text-light-on-surface font-label text-label-md';
+        document.getElementById('current-source-label').textContent = btn.dataset.source;
+      });
+    });
+
+    document.querySelectorAll('.settings-tab').forEach(tab => {
+      tab.addEventListener('click', () => {
+        document.querySelectorAll('.settings-tab').forEach(t => {
+          t.setAttribute('aria-selected', 'false');
+          t.tabIndex = -1;
+          t.className = 'settings-tab px-gutter-md py-1.5 rounded text-light-on-surface-variant font-label text-label-md hover:bg-light-surface-container transition-colors duration-state-change';
+        });
+        tab.setAttribute('aria-selected', 'true');
+        tab.tabIndex = 0;
+        tab.className = 'settings-tab px-gutter-md py-1.5 rounded bg-light-primary text-light-on-primary font-label text-label-md transition-colors duration-state-change';
+
+        document.querySelectorAll('.settings-panel').forEach(p => p.classList.add('hidden'));
+        document.getElementById(tab.getAttribute('aria-controls')).classList.remove('hidden');
+      });
+    });
+
+    renderPoolChips();
+  </script>
+
+
+</body></html>

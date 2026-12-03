@@ -1,0 +1,731 @@
+<!DOCTYPE html><html lang="zh-CN"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>基金详情 · 易方达蓝筹精选混合 — 基金数据台</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'gain': '#DC2626',
+        'on-gain': '#FFFFFF',
+        'gain-container': '#FEF2F2',
+        'on-gain-container': '#991B1B',
+        'loss': '#15803D',
+        'on-loss': '#FFFFFF',
+        'loss-container': '#ECFDF5',
+        'on-loss-container': '#166534',
+        'warning': '#D97706',
+        'on-warning': '#2A2A2A',
+        'warning-container': '#FFFBEB',
+        'on-warning-container': '#92400E',
+        'info': '#2563EB',
+        'on-info': '#FFFFFF',
+        'info-container': '#EFF6FF',
+        'on-info-container': '#1E40AF',
+        'light-primary': '#18181B',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#F4F4F5',
+        'light-on-primary-container': '#18181B',
+        'light-secondary': '#52525B',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#F4F4F5',
+        'light-on-secondary-container': '#3F3F46',
+        'light-tertiary': '#3F3F46',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#E4E4E7',
+        'light-on-tertiary-container': '#27272A',
+        'light-error': '#DC2626',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FEF2F2',
+        'light-on-error-container': '#991B1B',
+        'light-background': '#F9FAFB',
+        'light-on-background': '#111827',
+        'light-surface': '#F9FAFB',
+        'light-surface-dim': '#F3F4F6',
+        'light-surface-bright': '#FFFFFF',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F9FAFB',
+        'light-surface-container': '#F3F4F6',
+        'light-surface-container-high': '#E5E7EB',
+        'light-surface-container-highest': '#D1D5DB',
+        'light-on-surface': '#111827',
+        'light-surface-variant': '#F3F4F6',
+        'light-on-surface-variant': '#6A707E',
+        'light-outline': '#9CA3AF',
+        'light-outline-variant': '#E5E7EB',
+        'light-inverse-surface': '#18181B',
+        'light-inverse-on-surface': '#FAFAFA',
+        'light-inverse-primary': '#E4E4E7',
+        'light-shadow': '#000000',
+        'light-scrim': '#000000',
+        'dark-primary': '#FAFAFA',
+        'dark-on-primary': '#18181B',
+        'dark-primary-container': '#27272A',
+        'dark-on-primary-container': '#FAFAFA',
+        'dark-secondary': '#A1A1AA',
+        'dark-on-secondary': '#18181B',
+        'dark-secondary-container': '#27272A',
+        'dark-on-secondary-container': '#D4D4D8',
+        'dark-tertiary': '#D4D4D8',
+        'dark-on-tertiary': '#18181B',
+        'dark-tertiary-container': '#3F3F46',
+        'dark-on-tertiary-container': '#E4E4E7',
+        'dark-error': '#F87171',
+        'dark-on-error': '#450A0A',
+        'dark-error-container': '#7F1D1D',
+        'dark-on-error-container': '#FEE2E2',
+        'dark-background': '#09090B',
+        'dark-on-background': '#FAFAFA',
+        'dark-surface': '#09090B',
+        'dark-surface-dim': '#09090B',
+        'dark-surface-bright': '#27272A',
+        'dark-surface-container-lowest': '#111113',
+        'dark-surface-container-low': '#18181B',
+        'dark-surface-container': '#27272A',
+        'dark-surface-container-high': '#3F3F46',
+        'dark-surface-container-highest': '#52525B',
+        'dark-on-surface': '#FAFAFA',
+        'dark-surface-variant': '#27272A',
+        'dark-on-surface-variant': '#A1A1AA',
+        'dark-outline': '#71717A',
+        'dark-outline-variant': '#27272A',
+        'dark-inverse-surface': '#FAFAFA',
+        'dark-inverse-on-surface': '#18181B',
+        'dark-inverse-primary': '#18181B',
+        'dark-shadow': '#000000',
+        'dark-scrim': '#000000',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Baskervville"', 'sans-serif'],
+        'headline': ['"Baskervville"', 'sans-serif'],
+        'title': ['"PT Sans"', 'sans-serif'],
+        'body': ['"PT Sans"', 'sans-serif'],
+        'label': ['"PT Sans"', 'sans-serif'],
+        'mono': ['"Source Code Pro"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '400' }],
+        'display-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '400' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '400' }],
+        'headline-md': ['20px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '400' }],
+        'title-lg': ['18px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '700' }],
+        'title-md': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '700' }],
+        'body-lg': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '700' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '700' }],
+        'label-sm': ['11px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '700' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '200ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Baskervville:ital@0;1&amp;family=PT+Sans:wght@400;700&amp;family=Source+Code+Pro:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    @keyframes spin-once {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    .animate-spin-once {
+      animation: spin-once 0.5s ease-out;
+    }
+  </style>
+</head>
+<body class="bg-light-surface text-light-on-surface font-body antialiased">
+  <div class="min-h-[1024px] flex flex-col bg-light-surface" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- 2.1 全局顶栏（与首页保持完全一致） -->
+    <header class="sticky top-0 z-30 bg-light-surface-container-lowest border-b border-light-outline-variant">
+      <div class="max-w-[1440px] mx-auto px-gutter-lg sm:px-page-margin h-16 flex items-center justify-between gap-gutter-md">
+        <div class="flex items-center gap-gutter-xl min-w-0">
+          <a href="#/home" class="flex items-center gap-gutter-md shrink-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary rounded">
+            <span class="w-9 h-9 rounded bg-light-primary text-light-on-primary flex items-center justify-center shrink-0">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">show_chart</span>
+            </span>
+            <div class="flex flex-col">
+              <span class="font-title text-title-md text-light-on-surface leading-none" data-design-text-token="title-md">基金数据台</span>
+              <span class="hidden md:inline font-mono text-mono-sm text-light-on-surface-variant tracking-wider mt-0.5" data-design-text-token="mono-sm">FUND DATA DESK</span>
+            </div>
+          </a>
+
+          <div class="hidden xl:flex items-center gap-gutter-sm px-gutter-md py-1.5 rounded-full bg-light-surface-container-low border border-light-outline-variant">
+            <span class="w-2 h-2 rounded-full bg-info shrink-0" aria-hidden="true"></span>
+            <span class="font-label text-label-md text-light-on-surface" data-design-text-token="label-md">天天基金 (eastmoney)</span>
+            <span class="text-light-outline" aria-hidden="true">·</span>
+            <span class="font-body text-body-sm text-light-on-surface-variant tabular-nums" data-design-text-token="body-sm">8 只基金</span>
+            <span class="text-light-outline" aria-hidden="true">·</span>
+            <span class="font-body text-body-sm text-light-on-surface-variant tabular-nums" data-design-text-token="body-sm">最新净值 2026-12-02</span>
+            <span class="text-light-outline" aria-hidden="true">|</span>
+            <span class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums" data-design-text-token="mono-sm">同步 15:08 · 预期 2026-12-02</span>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-gutter-sm shrink-0">
+          <span data-component-id="badge-status" data-component-type="badge" data-component-variant="status" role="status" class="hidden sm:inline-flex items-center gap-gutter-xs px-gutter-md py-1 rounded-full bg-light-primary-container text-light-on-primary-container">
+            <span class="w-1.5 h-1.5 rounded-full bg-light-primary" aria-hidden="true"></span>
+            <span class="font-label text-label-md" data-design-text-token="label-md">本地模式</span>
+          </span>
+
+          <button id="btn-refresh" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="刷新数据" class="inline-flex items-center justify-center w-9 h-9 rounded bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface hover:bg-light-surface-container transition-colors duration-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary">
+            <span id="refresh-icon" class="material-symbols-outlined text-[18px]" aria-hidden="true">refresh</span>
+          </button>
+
+          <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" aria-label="打开设置中心" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-md sm:px-gutter-lg py-gutter-sm rounded bg-light-primary text-light-on-primary font-label text-label-lg hover:opacity-90 transition-opacity duration-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">settings</span>
+            <span class="hidden md:inline" data-design-text-token="label-lg">设置</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- 主内容区 -->
+    <main class="flex-1 max-w-[1440px] w-full mx-auto px-gutter-lg sm:px-page-margin py-gutter-xl flex flex-col gap-gutter-xl">
+
+      <!-- 4.1 页头 -->
+      <section class="flex flex-col md:flex-row md:items-end justify-between gap-gutter-md">
+        <div class="flex flex-col gap-gutter-xs">
+          <a href="#/home" class="inline-flex items-center gap-gutter-xs font-label text-label-md text-light-on-surface-variant hover:text-light-on-surface w-fit transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">arrow_back</span>
+            <span data-design-text-token="label-md">返回首页</span>
+          </a>
+          <h1 class="font-headline text-display-lg-mobile md:text-display-lg text-light-on-surface" data-design-text-token="display-lg">易方达蓝筹精选混合</h1>
+          <p class="font-body text-body-md text-light-on-surface-variant tabular-nums" data-design-text-token="body-md">
+            天天基金 (eastmoney) · 005827
+          </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-gutter-sm shrink-0">
+          <button data-component-id="button-destructive" data-component-type="button" data-component-variant="destructive" type="button" class="inline-flex items-center justify-center gap-gutter-xs px-gutter-lg py-gutter-sm rounded bg-light-surface-container-lowest border border-light-outline-variant text-gain font-label text-label-lg hover:bg-gain-container transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">delete</span>
+            <span data-design-text-token="label-lg">删除本源数据</span>
+          </button>
+          <a href="#/compare/005827" class="inline-flex items-center justify-center gap-gutter-xs px-gutter-lg py-gutter-sm rounded bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface font-label text-label-lg hover:bg-light-surface-container transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">compare_arrows</span>
+            <span data-design-text-token="label-lg">数据源对比</span>
+          </a>
+        </div>
+      </section>
+
+      <!-- 4.2 基金概览卡 -->
+      <section aria-label="基金概览" class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-xl flex flex-col lg:flex-row lg:items-center justify-between gap-gutter-xl">
+        <div class="flex-1 flex flex-col gap-gutter-md min-w-0">
+          <!-- 标签行 -->
+          <div class="flex flex-wrap items-center gap-gutter-sm">
+            <span class="inline-flex items-center px-gutter-sm py-0.5 rounded-full bg-light-primary-container text-light-on-primary-container font-label text-label-sm" data-design-text-token="label-sm">天天基金</span>
+            <span class="inline-flex items-center gap-1 px-gutter-sm py-0.5 rounded-full bg-info-container text-on-info-container font-label text-label-sm" data-design-text-token="label-sm">
+              <span class="w-1.5 h-1.5 rounded-full bg-info" aria-hidden="true"></span>正常
+            </span>
+            <span class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums" data-design-text-token="mono-sm">2018-09-05 ~ 2026-12-02</span>
+          </div>
+
+          <!-- 摘要行 -->
+          <p class="font-body text-body-md text-light-on-surface-variant" data-design-text-token="body-md">
+            混合型-偏股 / 易方达基金 / 张坤 / 易方达蓝筹精选混合型证券投资基金
+          </p>
+
+          <!-- 8项信息网格 -->
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-gutter-md pt-gutter-sm border-t border-light-outline-variant">
+            <div>
+              <span class="font-body text-body-sm text-light-on-surface-variant block" data-design-text-token="body-sm">基金代码</span>
+              <span class="font-mono text-mono-md text-light-on-surface tabular-nums" data-design-text-token="mono-md">005827</span>
+            </div>
+            <div>
+              <span class="font-body text-body-sm text-light-on-surface-variant block" data-design-text-token="body-sm">基金类型</span>
+              <span class="font-body text-body-md text-light-on-surface" data-design-text-token="body-md">混合型-偏股</span>
+            </div>
+            <div>
+              <span class="font-body text-body-sm text-light-on-surface-variant block" data-design-text-token="body-sm">基金经理</span>
+              <span class="font-body text-body-md text-light-on-surface" data-design-text-token="body-md">张坤</span>
+            </div>
+            <div>
+              <span class="font-body text-body-sm text-light-on-surface-variant block" data-design-text-token="body-sm">基金公司</span>
+              <span class="font-body text-body-md text-light-on-surface" data-design-text-token="body-md">易方达基金</span>
+            </div>
+            <div>
+              <span class="font-body text-body-sm text-light-on-surface-variant block" data-design-text-token="body-sm">成立日期</span>
+              <span class="font-mono text-mono-md text-light-on-surface tabular-nums" data-design-text-token="mono-md">2018-09-05</span>
+            </div>
+            <div>
+              <span class="font-body text-body-sm text-light-on-surface-variant block" data-design-text-token="body-sm">资产规模</span>
+              <span class="font-body text-body-md text-light-on-surface tabular-nums" data-design-text-token="body-md">418.26 亿元</span>
+            </div>
+            <div>
+              <span class="font-body text-body-sm text-light-on-surface-variant block" data-design-text-token="body-sm">风险等级</span>
+              <span class="font-body text-body-md text-light-on-surface" data-design-text-token="body-md">R4 中高风险</span>
+            </div>
+            <div>
+              <span class="font-body text-body-sm text-light-on-surface-variant block" data-design-text-token="body-sm">数据区间</span>
+              <span class="font-mono text-mono-sm text-light-on-surface tabular-nums" data-design-text-token="mono-sm">2,012 条</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 右侧最新净值框 -->
+        <div class="lg:w-60 shrink-0 p-gutter-lg rounded-md bg-light-surface-container-low border border-light-outline-variant flex flex-col gap-gutter-xs">
+          <span class="font-body text-body-sm text-light-on-surface-variant" data-design-text-token="body-sm">最新单位净值</span>
+          <div class="flex items-baseline justify-between gap-gutter-sm">
+            <span class="font-headline text-display-lg-mobile text-light-on-surface tabular-nums" data-design-text-token="display-lg-mobile">1.8420</span>
+            <span class="font-label text-label-lg text-gain tabular-nums" data-design-text-token="label-lg">+1.84%</span>
+          </div>
+          <span class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums" data-design-text-token="mono-sm">净值日期 2026-12-02</span>
+        </div>
+      </section>
+
+      <!-- 主栏 + 右侧持仓区 -->
+      <div class="grid grid-cols-1 xl:grid-cols-12 gap-gutter-xl items-start">
+
+        <!-- 左侧主栏 (8/12)：净值走势 + 净值明细 -->
+        <div class="xl:col-span-8 flex flex-col gap-gutter-xl min-w-0">
+
+          <!-- 4.3 净值走势 -->
+          <article class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-xl flex flex-col gap-gutter-lg">
+            <header class="flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md">
+              <div class="flex items-center gap-gutter-sm">
+                <span class="material-symbols-outlined text-[18px] text-light-on-surface-variant" aria-hidden="true">ssid_chart</span>
+                <h2 class="font-headline text-headline-md text-light-on-surface" data-design-text-token="headline-md">净值走势</h2>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-gutter-sm">
+                <!-- 区间切换 -->
+                <div role="tablist" aria-label="净值区间" class="inline-flex flex-wrap items-center gap-gutter-xs p-1 rounded bg-light-surface-container">
+                  <button role="tab" aria-selected="false" data-range="1M" class="nav-range-tab px-gutter-sm py-1 rounded-sm text-light-on-surface-variant font-label text-label-md hover:text-light-on-surface">近1月</button>
+                  <button role="tab" aria-selected="true" data-range="3M" class="nav-range-tab px-gutter-sm py-1 rounded-sm bg-light-surface-container-lowest text-light-on-surface font-label text-label-md shadow-sm">近3月</button>
+                  <button role="tab" aria-selected="false" data-range="6M" class="nav-range-tab px-gutter-sm py-1 rounded-sm text-light-on-surface-variant font-label text-label-md hover:text-light-on-surface">近6月</button>
+                  <button role="tab" aria-selected="false" data-range="1Y" class="nav-range-tab px-gutter-sm py-1 rounded-sm text-light-on-surface-variant font-label text-label-md hover:text-light-on-surface">近1年</button>
+                  <button role="tab" aria-selected="false" data-range="3Y" class="nav-range-tab px-gutter-sm py-1 rounded-sm text-light-on-surface-variant font-label text-label-md hover:text-light-on-surface">近3年</button>
+                  <button role="tab" aria-selected="false" data-range="ALL" class="nav-range-tab px-gutter-sm py-1 rounded-sm text-light-on-surface-variant font-label text-label-md hover:text-light-on-surface">成立来</button>
+                </div>
+
+                <!-- 净值模式 -->
+                <div role="tablist" aria-label="净值模式" class="inline-flex items-center gap-gutter-xs p-1 rounded bg-light-surface-container">
+                  <button role="tab" aria-selected="true" data-mode="nav" class="nav-mode-tab px-gutter-sm py-1 rounded-sm bg-light-surface-container-lowest text-light-on-surface font-label text-label-md shadow-sm">单位净值</button>
+                  <button role="tab" aria-selected="false" data-mode="acc" class="nav-mode-tab px-gutter-sm py-1 rounded-sm text-light-on-surface-variant font-label text-label-md hover:text-light-on-surface">累计净值</button>
+                </div>
+
+                <!-- 导出 CSV -->
+                <button type="button" class="inline-flex items-center gap-gutter-xs px-gutter-md py-1.5 rounded bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface font-label text-label-md hover:bg-light-surface-container transition-colors duration-state-change">
+                  <span class="material-symbols-outlined text-[16px]" aria-hidden="true">download</span>
+                  <span data-design-text-token="label-md">导出 CSV</span>
+                </button>
+              </div>
+            </header>
+
+            <div class="relative w-full">
+              <div class="flex items-center justify-between font-mono text-mono-sm text-light-on-surface-variant mb-gutter-xs tabular-nums">
+                <span id="chart-mode-label" data-design-text-token="mono-sm">单位净值 (元)</span>
+                <span id="chart-high-label" class="text-light-on-surface" data-design-text-token="mono-sm">区间最高 1.8540</span>
+              </div>
+              <svg viewBox="0 0 680 220" class="w-full h-56 overflow-visible" role="img" aria-label="基金净值走势折线图">
+                <defs>
+                  <linearGradient id="navArea" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="#18181B" stop-opacity="0.10"></stop>
+                    <stop offset="100%" stop-color="#18181B" stop-opacity="0.0"></stop>
+                  </linearGradient>
+                </defs>
+                <g stroke="#E5E7EB" stroke-width="1" stroke-dasharray="3 3">
+                  <line x1="0" y1="24" x2="680" y2="24"></line>
+                  <line x1="0" y1="74" x2="680" y2="74"></line>
+                  <line x1="0" y1="124" x2="680" y2="124"></line>
+                  <line x1="0" y1="174" x2="680" y2="174"></line>
+                </g>
+                <path id="nav-area-path" d="M 0 156 L 68 148 L 136 138 L 204 146 L 272 122 L 340 104 L 408 112 L 476 86 L 544 64 L 612 46 L 680 34 L 680 190 L 0 190 Z" fill="url(#navArea)"></path>
+                <path id="nav-line-path" d="M 0 156 L 68 148 L 136 138 L 204 146 L 272 122 L 340 104 L 408 112 L 476 86 L 544 64 L 612 46 L 680 34" fill="none" stroke="#18181B" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path>
+                <circle cx="680" cy="34" r="4" fill="#18181B" stroke="#FFFFFF" stroke-width="1.5"></circle>
+              </svg>
+              <div class="flex items-center justify-between font-mono text-mono-sm text-light-on-surface-variant mt-gutter-xs tabular-nums">
+                <span data-design-text-token="mono-sm">2026-09-02</span>
+                <span data-design-text-token="mono-sm">2026-10-16</span>
+                <span data-design-text-token="mono-sm">2026-12-02</span>
+              </div>
+            </div>
+          </article>
+
+          <!-- 4.4 净值明细 -->
+          <section class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md overflow-hidden">
+            <header class="p-gutter-xl border-b border-light-outline-variant flex items-center justify-between gap-gutter-md">
+              <div class="flex items-center gap-gutter-sm">
+                <span class="material-symbols-outlined text-[18px] text-light-on-surface-variant" aria-hidden="true">table_rows</span>
+                <h2 class="font-headline text-headline-md text-light-on-surface" data-design-text-token="headline-md">净值明细</h2>
+              </div>
+              <span class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums" data-design-text-token="mono-sm">近3月 · 共 62 条</span>
+            </header>
+
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead>
+                  <tr class="border-b border-light-outline-variant bg-light-surface-container-low">
+                    <th scope="col" class="py-gutter-md px-gutter-lg font-label text-label-md text-light-on-surface-variant"><span data-design-text-token="label-md">日期</span></th>
+                    <th scope="col" class="py-gutter-md px-gutter-lg font-label text-label-md text-light-on-surface-variant text-right"><span data-design-text-token="label-md">单位净值</span></th>
+                    <th scope="col" class="py-gutter-md px-gutter-lg font-label text-label-md text-light-on-surface-variant text-right"><span data-design-text-token="label-md">累计净值</span></th>
+                    <th scope="col" class="py-gutter-md px-gutter-lg font-label text-label-md text-light-on-surface-variant text-right"><span data-design-text-token="label-md">日增长率</span></th>
+                  </tr>
+                </thead>
+                <tbody id="nav-table-body" class="divide-y divide-light-outline-variant tabular-nums">
+                  <!-- 由脚本渲染 -->
+                </tbody>
+              </table>
+            </div>
+
+            <!-- 分页栏 -->
+            <footer class="px-gutter-xl py-gutter-md border-t border-light-outline-variant bg-light-surface-container-low flex flex-wrap items-center justify-between gap-gutter-md">
+              <span id="nav-page-info" class="font-body text-body-sm text-light-on-surface-variant tabular-nums" data-design-text-token="body-sm">第 1 / 2 页 · 共 62 条</span>
+              <div class="inline-flex items-center gap-gutter-xs">
+                <button type="button" id="page-first" class="px-gutter-sm py-1 rounded bg-light-surface-container-lowest border border-light-outline-variant font-label text-label-md text-light-on-surface hover:bg-light-surface-container">首页</button>
+                <button type="button" id="page-prev" class="px-gutter-sm py-1 rounded bg-light-surface-container-lowest border border-light-outline-variant font-label text-label-md text-light-on-surface hover:bg-light-surface-container">上一页</button>
+                <button type="button" id="page-next" class="px-gutter-sm py-1 rounded bg-light-surface-container-lowest border border-light-outline-variant font-label text-label-md text-light-on-surface hover:bg-light-surface-container">下一页</button>
+                <button type="button" id="page-last" class="px-gutter-sm py-1 rounded bg-light-surface-container-lowest border border-light-outline-variant font-label text-label-md text-light-on-surface hover:bg-light-surface-container">末页</button>
+              </div>
+            </footer>
+          </section>
+
+        </div>
+
+        <!-- 4.5 右侧持仓区 (4/12)：已持有状态 -->
+        <aside aria-label="基金持仓与交易" class="xl:col-span-4 flex flex-col gap-gutter-lg">
+
+          <!-- 资产卡 -->
+          <article class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-xl flex flex-col gap-gutter-lg">
+            <header class="flex items-start justify-between gap-gutter-sm">
+              <div>
+                <h2 class="font-title text-title-lg text-light-on-surface" data-design-text-token="title-lg">易方达蓝筹精选混合</h2>
+                <p class="font-mono text-mono-sm text-light-on-surface-variant mt-0.5 tabular-nums" data-design-text-token="mono-sm">005827 · 天天基金</p>
+              </div>
+              <span class="px-gutter-sm py-0.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm shrink-0" data-design-text-token="label-sm">持有中</span>
+            </header>
+
+            <!-- 持仓金额 -->
+            <div class="flex flex-col gap-gutter-xs">
+              <span class="font-body text-body-sm text-light-on-surface-variant" data-design-text-token="body-sm">持仓金额 (元)</span>
+              <div class="font-headline text-display-lg-mobile text-light-on-surface tabular-nums" data-design-text-token="display-lg-mobile">¥42,850.00</div>
+            </div>
+
+            <!-- 三项收益指标 -->
+            <div class="grid grid-cols-3 gap-gutter-sm p-gutter-md rounded bg-light-surface-container-low border border-light-outline-variant">
+              <div>
+                <span class="font-body text-body-sm text-light-on-surface-variant block" data-design-text-token="body-sm">当日收益</span>
+                <span class="font-label text-label-lg text-gain tabular-nums" data-design-text-token="label-lg">+¥774.40</span>
+              </div>
+              <div>
+                <span class="font-body text-body-sm text-light-on-surface-variant block" data-design-text-token="body-sm">持仓收益</span>
+                <span class="font-label text-label-lg text-gain tabular-nums" data-design-text-token="label-lg">+¥5,420.40</span>
+              </div>
+              <div>
+                <span class="font-body text-body-sm text-light-on-surface-variant block" data-design-text-token="body-sm">收益率</span>
+                <span class="font-label text-label-lg text-gain tabular-nums" data-design-text-token="label-lg">+14.48%</span>
+              </div>
+            </div>
+
+            <!-- 持仓信息网格 -->
+            <div class="grid grid-cols-2 gap-gutter-md text-body-sm tabular-nums">
+              <div>
+                <span class="text-light-on-surface-variant block" data-design-text-token="body-sm">持仓成本价</span>
+                <span class="font-mono text-mono-md text-light-on-surface" data-design-text-token="mono-md">1.6090</span>
+              </div>
+              <div>
+                <span class="text-light-on-surface-variant block" data-design-text-token="body-sm">持仓份额</span>
+                <span class="font-mono text-mono-md text-light-on-surface" data-design-text-token="mono-md">23,262.76 份</span>
+              </div>
+              <div>
+                <span class="text-light-on-surface-variant block" data-design-text-token="body-sm">最新净值</span>
+                <span class="font-mono text-mono-md text-light-on-surface" data-design-text-token="mono-md">1.8420</span>
+              </div>
+              <div>
+                <span class="text-light-on-surface-variant block" data-design-text-token="body-sm">持有天数</span>
+                <span class="font-mono text-mono-md text-light-on-surface" data-design-text-token="mono-md">412 天</span>
+              </div>
+              <div>
+                <span class="text-light-on-surface-variant block" data-design-text-token="body-sm">累计买入</span>
+                <span class="font-mono text-mono-md text-light-on-surface" data-design-text-token="mono-md">¥45,000.00</span>
+              </div>
+              <div>
+                <span class="text-light-on-surface-variant block" data-design-text-token="body-sm">累计卖出</span>
+                <span class="font-mono text-mono-md text-light-on-surface" data-design-text-token="mono-md">¥7,570.40</span>
+              </div>
+              <div>
+                <span class="text-light-on-surface-variant block" data-design-text-token="body-sm">净投入</span>
+                <span class="font-mono text-mono-md text-light-on-surface" data-design-text-token="mono-md">¥37,429.60</span>
+              </div>
+              <div>
+                <span class="text-light-on-surface-variant block" data-design-text-token="body-sm">成本差额</span>
+                <span class="font-mono text-mono-md text-gain" data-design-text-token="mono-md">+¥5,420.40</span>
+              </div>
+            </div>
+
+            <p class="font-body text-body-sm text-light-on-surface-variant pt-gutter-sm border-t border-light-outline-variant tabular-nums" data-design-text-token="body-sm">
+              最新净值 1.8420 (2026-12-02) · 已实现收益 +¥1,140.00 · 成本按移动加权平均计算且未计手续费
+            </p>
+
+            <!-- 操作按钮 -->
+            <div class="flex flex-col sm:flex-row xl:flex-col gap-gutter-sm">
+              <button type="button" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm rounded bg-light-primary text-light-on-primary font-label text-label-lg hover:opacity-90 transition-opacity duration-state-change">
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">screenshot_monitor</span>
+                <span data-design-text-token="label-lg">导入支付宝截图</span>
+              </button>
+              <div class="grid grid-cols-2 gap-gutter-sm">
+                <button id="btn-toggle-trade-form" type="button" class="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-sm rounded bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface font-label text-label-md hover:bg-light-surface-container transition-colors duration-state-change">
+                  <span class="material-symbols-outlined text-[16px]" aria-hidden="true">add</span>
+                  <span data-design-text-token="label-md">手动添加</span>
+                </button>
+                <button type="button" class="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-sm rounded bg-light-surface-container-lowest border border-light-outline-variant text-gain font-label text-label-md hover:bg-gain-container transition-colors duration-state-change">
+                  <span class="material-symbols-outlined text-[16px]" aria-hidden="true">delete_sweep</span>
+                  <span data-design-text-token="label-md">清空该基金</span>
+                </button>
+              </div>
+            </div>
+          </article>
+
+          <!-- 手动添加交易表单 -->
+          <article id="trade-form-card" class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-xl flex flex-col gap-gutter-md">
+            <header class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-[18px] text-light-on-surface-variant" aria-hidden="true">edit_note</span>
+              <h3 class="font-headline text-headline-md text-light-on-surface" data-design-text-token="headline-md">手动添加交易</h3>
+            </header>
+
+            <form id="trade-form" class="flex flex-col gap-gutter-md">
+              <div class="grid grid-cols-2 gap-gutter-sm">
+                <button type="button" data-type="买入" class="trade-type-btn py-1.5 rounded bg-light-primary text-light-on-primary font-label text-label-md">买入</button>
+                <button type="button" data-type="卖出" class="trade-type-btn py-1.5 rounded bg-light-surface-container text-light-on-surface-variant font-label text-label-md">卖出</button>
+              </div>
+              <div class="flex flex-col gap-gutter-xs">
+                <label for="trade-amount" class="font-label text-label-md text-light-on-surface-variant">金额 (元)</label>
+                <input id="trade-amount" type="number" step="0.01" placeholder="例如 5000.00" required class="rounded border border-light-outline-variant bg-light-surface-container-lowest font-mono text-mono-md text-light-on-surface px-gutter-md py-1.5 focus:border-light-primary focus:ring-0">
+              </div>
+              <div class="flex flex-col gap-gutter-xs">
+                <label for="trade-time" class="font-label text-label-md text-light-on-surface-variant">交易时间</label>
+                <input id="trade-time" type="datetime-local" value="2026-12-02T14:30" required class="rounded border border-light-outline-variant bg-light-surface-container-lowest font-mono text-mono-sm text-light-on-surface px-gutter-md py-1.5 focus:border-light-primary focus:ring-0">
+              </div>
+              <button type="submit" class="w-full py-gutter-sm rounded bg-light-primary text-light-on-primary font-label text-label-lg hover:opacity-90 transition-opacity duration-state-change">添加</button>
+            </form>
+          </article>
+
+          <!-- 交易记录 -->
+          <article class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-xl flex flex-col gap-gutter-md">
+            <header class="flex items-center justify-between">
+              <div class="flex items-center gap-gutter-sm">
+                <span class="material-symbols-outlined text-[18px] text-light-on-surface-variant" aria-hidden="true">receipt_long</span>
+                <h3 class="font-headline text-headline-md text-light-on-surface" data-design-text-token="headline-md">交易记录</h3>
+              </div>
+              <span class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums" data-design-text-token="mono-sm">4 笔</span>
+            </header>
+
+            <ul id="trade-list" class="divide-y divide-light-outline-variant">
+              <li class="py-gutter-md flex flex-col gap-gutter-xs">
+                <div class="flex items-center justify-between gap-gutter-sm">
+                  <div class="flex items-center gap-gutter-sm">
+                    <span class="px-gutter-sm py-0.5 rounded bg-gain-container text-on-gain-container font-label text-label-sm">买入</span>
+                    <span class="font-title text-title-md text-light-on-surface tabular-nums">¥15,000.00</span>
+                  </div>
+                  <span class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">2026-10-18 14:22</span>
+                </div>
+                <div class="flex items-center justify-between font-body text-body-sm text-light-on-surface-variant tabular-nums">
+                  <span>确认净值 1.7120 (2026-10-18) · 8,761.68 份</span>
+                  <button type="button" class="text-gain hover:underline font-label text-label-sm">删除</button>
+                </div>
+              </li>
+              <li class="py-gutter-md flex flex-col gap-gutter-xs">
+                <div class="flex items-center justify-between gap-gutter-sm">
+                  <div class="flex items-center gap-gutter-sm">
+                    <span class="px-gutter-sm py-0.5 rounded bg-loss-container text-on-loss-container font-label text-label-sm">卖出</span>
+                    <span class="font-title text-title-md text-light-on-surface tabular-nums">¥7,570.40</span>
+                  </div>
+                  <span class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">2026-08-05 11:05</span>
+                </div>
+                <div class="flex items-center justify-between font-body text-body-sm text-light-on-surface-variant tabular-nums">
+                  <span>确认净值 1.6840 (2026-08-05) · 4,495.49 份</span>
+                  <button type="button" class="text-gain hover:underline font-label text-label-sm">删除</button>
+                </div>
+              </li>
+              <li class="py-gutter-md flex flex-col gap-gutter-xs">
+                <div class="flex items-center justify-between gap-gutter-sm">
+                  <div class="flex items-center gap-gutter-sm">
+                    <span class="px-gutter-sm py-0.5 rounded bg-gain-container text-on-gain-container font-label text-label-sm">买入</span>
+                    <span class="font-title text-title-md text-light-on-surface tabular-nums">¥20,000.00</span>
+                  </div>
+                  <span class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">2026-03-12 13:45</span>
+                </div>
+                <div class="flex items-center justify-between font-body text-body-sm text-light-on-surface-variant tabular-nums">
+                  <span>确认净值 1.5920 (2026-03-12) · 12,562.81 份</span>
+                  <button type="button" class="text-gain hover:underline font-label text-label-sm">删除</button>
+                </div>
+              </li>
+              <li class="py-gutter-md flex flex-col gap-gutter-xs">
+                <div class="flex items-center justify-between gap-gutter-sm">
+                  <div class="flex items-center gap-gutter-sm">
+                    <span class="px-gutter-sm py-0.5 rounded bg-gain-container text-on-gain-container font-label text-label-sm">买入</span>
+                    <span class="font-title text-title-md text-light-on-surface tabular-nums">¥10,000.00</span>
+                  </div>
+                  <span class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">2025-10-16 10:15</span>
+                </div>
+                <div class="flex items-center justify-between font-body text-body-sm text-light-on-surface-variant tabular-nums">
+                  <span>确认净值 1.5540 (2025-10-16) · 6,435.01 份</span>
+                  <button type="button" class="text-gain hover:underline font-label text-label-sm">删除</button>
+                </div>
+              </li>
+            </ul>
+          </article>
+
+        </aside>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    const NAV_ROWS = [
+      { date: '2026-12-02', nav: 1.8420, acc: 2.3420, chg: 1.84 },
+      { date: '2026-12-01', nav: 1.8087, acc: 2.3087, chg: 0.92 },
+      { date: '2026-11-28', nav: 1.7922, acc: 2.2922, chg: -0.45 },
+      { date: '2026-11-27', nav: 1.8003, acc: 2.3003, chg: 1.15 },
+      { date: '2026-11-26', nav: 1.7798, acc: 2.2798, chg: -0.28 },
+      { date: '2026-11-25', nav: 1.7848, acc: 2.2848, chg: 0.64 },
+      { date: '2026-11-24', nav: 1.7734, acc: 2.2734, chg: 1.42 },
+      { date: '2026-11-21', nav: 1.7486, acc: 2.2486, chg: -0.81 }
+    ];
+
+    let page = 1;
+    function renderNavTable() {
+      const tbody = document.getElementById('nav-table-body');
+      tbody.innerHTML = NAV_ROWS.map(r => {
+        const cls = r.chg >= 0 ? 'text-gain' : 'text-loss';
+        const sign = r.chg >= 0 ? '+' : '';
+        return `
+          <tr class="hover:bg-light-surface-container-low transition-colors duration-state-change">
+            <td class="py-gutter-md px-gutter-lg font-mono text-mono-sm text-light-on-surface">${r.date}</td>
+            <td class="py-gutter-md px-gutter-lg text-right font-mono text-mono-md text-light-on-surface">${r.nav.toFixed(4)}</td>
+            <td class="py-gutter-md px-gutter-lg text-right font-mono text-mono-md text-light-on-surface-variant">${r.acc.toFixed(4)}</td>
+            <td class="py-gutter-md px-gutter-lg text-right font-label text-label-md ${cls}">${sign}${r.chg.toFixed(2)}%</td>
+          </tr>
+        `;
+      }).join('');
+      document.getElementById('nav-page-info').textContent = `第 ${page} / 2 页 · 共 62 条`;
+    }
+
+    document.querySelectorAll('.nav-range-tab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.nav-range-tab').forEach(b => {
+          b.setAttribute('aria-selected', 'false');
+          b.className = 'nav-range-tab px-gutter-sm py-1 rounded-sm text-light-on-surface-variant font-label text-label-md hover:text-light-on-surface';
+        });
+        btn.setAttribute('aria-selected', 'true');
+        btn.className = 'nav-range-tab px-gutter-sm py-1 rounded-sm bg-light-surface-container-lowest text-light-on-surface font-label text-label-md shadow-sm';
+      });
+    });
+
+    document.querySelectorAll('.nav-mode-tab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.nav-mode-tab').forEach(b => {
+          b.setAttribute('aria-selected', 'false');
+          b.className = 'nav-mode-tab px-gutter-sm py-1 rounded-sm text-light-on-surface-variant font-label text-label-md hover:text-light-on-surface';
+        });
+        btn.setAttribute('aria-selected', 'true');
+        btn.className = 'nav-mode-tab px-gutter-sm py-1 rounded-sm bg-light-surface-container-lowest text-light-on-surface font-label text-label-md shadow-sm';
+        const isAcc = btn.dataset.mode === 'acc';
+        document.getElementById('chart-mode-label').textContent = isAcc ? '累计净值 (元)' : '单位净值 (元)';
+        document.getElementById('chart-high-label').textContent = isAcc ? '区间最高 2.3540' : '区间最高 1.8540';
+      });
+    });
+
+    let selectedTradeType = '买入';
+    document.querySelectorAll('.trade-type-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        selectedTradeType = btn.dataset.type;
+        document.querySelectorAll('.trade-type-btn').forEach(b => {
+          b.className = 'trade-type-btn py-1.5 rounded bg-light-surface-container text-light-on-surface-variant font-label text-label-md';
+        });
+        btn.className = 'trade-type-btn py-1.5 rounded bg-light-primary text-light-on-primary font-label text-label-md';
+      });
+    });
+
+    document.getElementById('trade-form').addEventListener('submit', e => {
+      e.preventDefault();
+      const amount = parseFloat(document.getElementById('trade-amount').value || '0');
+      const time = document.getElementById('trade-time').value.replace('T', ' ');
+      if (!amount) return;
+      const badgeCls = selectedTradeType === '买入' ? 'bg-gain-container text-on-gain-container' : 'bg-loss-container text-on-loss-container';
+      const shares = (amount / 1.8420).toFixed(2);
+      const li = document.createElement('li');
+      li.className = 'py-gutter-md flex flex-col gap-gutter-xs';
+      li.innerHTML = `
+        <div class="flex items-center justify-between gap-gutter-sm">
+          <div class="flex items-center gap-gutter-sm">
+            <span class="px-gutter-sm py-0.5 rounded ${badgeCls} font-label text-label-sm">${selectedTradeType}</span>
+            <span class="font-title text-title-md text-light-on-surface tabular-nums">¥${amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+          </div>
+          <span class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">${time}</span>
+        </div>
+        <div class="flex items-center justify-between font-body text-body-sm text-light-on-surface-variant tabular-nums">
+          <span>待确认净值 · 预估 ${shares} 份</span>
+          <button type="button" class="text-gain hover:underline font-label text-label-sm" onclick="this.closest('li').remove()">删除</button>
+        </div>
+      `;
+      document.getElementById('trade-list').prepend(li);
+      document.getElementById('trade-amount').value = '';
+    });
+
+    document.getElementById('page-first').addEventListener('click', () => { page = 1; renderNavTable(); });
+    document.getElementById('page-prev').addEventListener('click', () => { page = Math.max(1, page - 1); renderNavTable(); });
+    document.getElementById('page-next').addEventListener('click', () => { page = Math.min(2, page + 1); renderNavTable(); });
+    document.getElementById('page-last').addEventListener('click', () => { page = 2; renderNavTable(); });
+
+    document.getElementById('btn-refresh').addEventListener('click', () => {
+      const icon = document.getElementById('refresh-icon');
+      icon.classList.remove('animate-spin-once');
+      void icon.offsetWidth;
+      icon.classList.add('animate-spin-once');
+    });
+
+    renderNavTable();
+  </script>
+
+
+</body></html>
