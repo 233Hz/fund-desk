@@ -55,7 +55,125 @@
   const REDUCED_MOTION = Boolean(
     window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
   );
-  const CHART_ANIMATION = REDUCED_MOTION ? 0 : 240;
+  // 系统关闭动画时默认不动；允许用 ?motion=1 / ?motion=0 显式覆盖，方便预览。
+  const MOTION_OVERRIDE = (() => {
+    try {
+      const value = new URLSearchParams(window.location.search).get('motion');
+      if (value === null) return null;
+      return ['1', 'on', 'true'].includes(value.toLowerCase());
+    } catch (_) {
+      return null;
+    }
+  })();
+  const MOTION_ENABLED = MOTION_OVERRIDE === null ? !REDUCED_MOTION : MOTION_OVERRIDE;
+  const CHART_ANIMATION = MOTION_ENABLED ? 240 : 0;
+  const GSAP = window.gsap || null;
+  const ANIMATE = Boolean(GSAP) && MOTION_ENABLED;
+  let viewAnimCtx = null;
+  let modalAnimTl = null;
+  let skipNextViewAnimation = false;
+
+  /** 页面进入：标题和主要卡片错峰上浮，尊重“减少动态效果”设置。 */
+  function animateViewIn(root) {
+    if (!ANIMATE || !root) return;
+    if (skipNextViewAnimation) {
+      skipNextViewAnimation = false;
+      return;
+    }
+    killViewAnimations();
+    let targets = [...root.querySelectorAll(
+      '.page-head, .kpi-grid > .kpi-card, .dash-top > .card, .dash-main-left > .card, ' +
+      '.dash-rail > .card, .detail-left > .card, .detail-right > .card, ' +
+      '.auth-stage > *, :scope > .card'
+    )];
+    if (!targets.length) targets = [...root.children].filter((node) => node.nodeType === 1);
+    if (!targets.length) return;
+    const each = targets.length > 10 ? 0.03 : 0.05;
+    viewAnimCtx = GSAP.context(() => {
+      GSAP.from(targets, {
+        autoAlpha: 0,
+        y: 14,
+        duration: 0.5,
+        ease: 'power2.out',
+        stagger: { each, from: 'start' },
+        clearProps: 'opacity,visibility,transform',
+      });
+    }, root);
+  }
+
+  function killViewAnimations() {
+    if (!viewAnimCtx) return;
+    viewAnimCtx.revert();
+    viewAnimCtx = null;
+  }
+
+  /** 设置弹窗进出场：背景与对话框同时淡入/缩放。 */
+  function animateModalOpen(modal) {
+    if (!ANIMATE || !modal) return;
+    const dialog = modal.querySelector('.modal-dialog');
+    const backdrop = modal.querySelector('.modal-backdrop');
+    if (!dialog) return;
+    if (modalAnimTl) modalAnimTl.kill();
+    // 关闭动画进行到一半又被打开时，先清掉 visibility，避免对话框仍不可见。
+    GSAP.set([dialog, backdrop], { clearProps: 'visibility' });
+    modalAnimTl = GSAP.timeline({ defaults: { duration: 0.28, ease: 'power2.out' } })
+      .fromTo(backdrop, { opacity: 0 }, { opacity: 1, clearProps: 'opacity' }, 0)
+      .fromTo(
+        dialog,
+        { opacity: 0, y: 18, scale: 0.97 },
+        { opacity: 1, y: 0, scale: 1, clearProps: 'opacity,transform' },
+        0
+      );
+  }
+
+  function animateModalClose(modal, done) {
+    if (!ANIMATE || !modal || modal.hidden) return false;
+    const dialog = modal.querySelector('.modal-dialog');
+    const backdrop = modal.querySelector('.modal-backdrop');
+    if (!dialog) return false;
+    if (modalAnimTl) modalAnimTl.kill();
+    modalAnimTl = GSAP.timeline({
+      defaults: { duration: 0.2, ease: 'power1.in' },
+      onComplete: done,
+    })
+      .to(backdrop, { autoAlpha: 0, clearProps: 'opacity,visibility' }, 0)
+      .to(dialog, { autoAlpha: 0, y: 10, scale: 0.98, clearProps: 'opacity,visibility,transform' }, 0);
+    return true;
+  }
+
+  /** 设置页签内容切换：只动新内容，避免整块弹窗闪烁。 */
+  function animateTabIn(root) {
+    if (!ANIMATE || !root || !state.settingsOpen) return;
+    const items = [...root.children].filter((node) => node.nodeType === 1);
+    if (!items.length) return;
+    GSAP.from(items, {
+      autoAlpha: 0,
+      y: 8,
+      duration: 0.3,
+      ease: 'power2.out',
+      stagger: { each: Math.min(0.04, 0.16 / items.length), from: 'start' },
+      clearProps: 'opacity,visibility,transform',
+    });
+  }
+
+  /** 收益日历格子：按日期顺序轻微浮现。 */
+  function animateCalendarIn(container) {
+    if (!ANIMATE || !container) return;
+    const cells = container.querySelectorAll('.calendar-cell');
+    if (!cells.length) return;
+    GSAP.fromTo(
+      cells,
+      { autoAlpha: 0, scale: 0.92 },
+      {
+        autoAlpha: 1,
+        scale: 1,
+        duration: 0.28,
+        ease: 'power1.out',
+        stagger: { each: 0.002, from: 'start' },
+        clearProps: 'opacity,visibility,transform',
+      }
+    );
+  }
 
   const state = {
     overview: null,
@@ -91,6 +209,7 @@
     homeFunds: [],
     homeTotals: null,
     homeTrend: null,
+    calendarMode: 'amount',
     settingsOpen: false,
     settingsTab: 'pool',
     settingsCompareCode: '',
@@ -160,6 +279,23 @@
     const parsed = Number(value);
     if (!Number.isFinite(parsed)) return '—';
     return `${parsed > 0 ? '+' : parsed < 0 ? '-' : ''}¥${money(Math.abs(parsed))}`;
+  }
+
+  // 日历格子里放不下完整金额，用 k/M 英文缩写；精确值放在 title 里
+  function compactSignedYuan(value) {
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed)) return '—';
+    const sign = parsed > 0 ? '+' : parsed < 0 ? '-' : '';
+    const abs = Math.abs(parsed);
+    if (abs >= 1000000) {
+      const millions = abs / 1000000;
+      return `${sign}${millions >= 10 ? millions.toFixed(0) : millions.toFixed(1)}M`;
+    }
+    if (abs >= 1000) {
+      const thousands = abs / 1000;
+      return `${sign}${thousands >= 10 ? thousands.toFixed(0) : thousands.toFixed(1)}k`;
+    }
+    return `${sign}${Math.round(abs).toLocaleString('zh-CN')}`;
   }
 
   function signClass(value) {
@@ -282,6 +418,31 @@
     node.className = `toast ${kind}`;
     node.textContent = message;
     root.appendChild(node);
+    if (ANIMATE) {
+      GSAP.fromTo(
+        node,
+        { autoAlpha: 0, y: 16, scale: 0.98 },
+        {
+          autoAlpha: 1,
+          y: 0,
+          scale: 1,
+          duration: 0.28,
+          ease: 'power2.out',
+          clearProps: 'opacity,visibility,transform',
+        }
+      );
+      setTimeout(() => {
+        GSAP.to(node, {
+          autoAlpha: 0,
+          y: -6,
+          duration: 0.22,
+          ease: 'power1.in',
+          onComplete: () => node.remove(),
+        });
+      }, 2600);
+      setTimeout(() => node.remove(), 3400);
+      return;
+    }
     setTimeout(() => node.classList.add('leaving'), 2600);
     setTimeout(() => node.remove(), 3200);
   }
@@ -843,9 +1004,12 @@
     const sliced = points.filter((point) => point.date >= start);
     const result = [];
     for (let index = 1; index < sliced.length; index += 1) {
+      const value = round2(sliced[index].profit - sliced[index - 1].profit);
+      const base = Number(sliced[index - 1].value) || 0;
       result.push({
         date: sliced[index].date,
-        value: round2(sliced[index].profit - sliced[index - 1].profit),
+        value,
+        pct: base > 0 ? round2((value / base) * 100) : null,
       });
     }
     return result;
@@ -909,6 +1073,7 @@
   }
 
   async function route() {
+    killViewAnimations();
     if (!state.overview) await refreshOverview();
     const here = currentRoute();
     if (
@@ -916,6 +1081,10 @@
       !['config', 'status', 'compare'].includes(here.name)
     ) {
       state.settingsOpen = false;
+      if (modalAnimTl) {
+        modalAnimTl.kill();
+        modalAnimTl = null;
+      }
       disposeModalCharts();
       const modal = document.getElementById('settings-modal');
       if (modal) modal.hidden = true;
@@ -1043,6 +1212,7 @@
         <div class="auth-stage">
           ${portfolio.cloudMissing ? unconfiguredCardHtml() : loginFormHtml('登录后查看持仓', 'GitHub Pages 使用 Supabase 账号登录')}
         </div>`;
+      animateViewIn(root);
       return;
     }
     root.classList.remove('view-auth');
@@ -1140,10 +1310,14 @@
                 <span class="panel-sub">近 3 个月每日盈亏</span>
               </div>
               <div class="panel-actions">
+                <div class="seg compact" id="calendar-mode" role="group" aria-label="日历显示方式">
+                  <button type="button" data-cal-mode="amount" class="${state.calendarMode === 'amount' ? 'active' : ''}" aria-pressed="${state.calendarMode === 'amount'}">收益额</button>
+                  <button type="button" data-cal-mode="pct" class="${state.calendarMode === 'pct' ? 'active' : ''}" aria-pressed="${state.calendarMode === 'pct'}">收益率</button>
+                </div>
                 <span class="cal-legend">
-                  <span>亏损</span>
+                  <span class="is-loss">亏损</span>
                   <i class="cal-swatch loss-2"></i><i class="cal-swatch flat"></i><i class="cal-swatch gain-2"></i>
-                  <span>盈利</span>
+                  <span class="is-gain">盈利</span>
                 </span>
               </div>
             </div>
@@ -1188,6 +1362,7 @@
     paintHealth();
     paintHomeCharts(trend, portfolio.items);
     bindHomeEvents();
+    animateViewIn(root);
   }
 
   function paintFundList() {
@@ -1635,7 +1810,7 @@
     }
   }
 
-  function paintCalendarChart(points) {
+  function paintCalendarChart(points, options = {}) {
     const container = document.getElementById('calendar-chart');
     if (!container) return;
     container.classList.remove('chart-empty');
@@ -1645,8 +1820,14 @@
       container.innerHTML = '<div class="empty"><p>还没有足够的交易与净值数据</p></div>';
       return;
     }
-    const values = new Map(data.map((point) => [point.date, point.value]));
-    const maxAbs = data.reduce((acc, point) => Math.max(acc, Math.abs(point.value)), 0) || 1;
+    const mode = state.calendarMode === 'pct' ? 'pct' : 'amount';
+    const byDate = new Map(data.map((point) => [point.date, point]));
+    const modeValue = (point) => (mode === 'pct' ? point.pct : point.value);
+    const maxAbs =
+      data.reduce((acc, point) => {
+        const value = modeValue(point);
+        return value === null || value === undefined ? acc : Math.max(acc, Math.abs(value));
+      }, 0) || 1;
     const last = new Date(`${data[data.length - 1].date}T00:00:00`);
     const pad2 = (value) => String(value).padStart(2, '0');
     const months = [2, 1, 0].map(
@@ -1660,19 +1841,34 @@
         const cells = [];
         for (let day = 1; day <= days; day += 1) {
           const date = `${year}-${pad2(month)}-${pad2(day)}`;
-          const value = values.get(date);
-          const level = value === undefined ? 0 : Math.min(1, Math.abs(value) / maxAbs);
+          const point = byDate.get(date);
+          const raw = point ? modeValue(point) : undefined;
+          const hasValue = raw !== null && raw !== undefined && Number.isFinite(Number(raw));
+          const level = hasValue ? Math.min(1, Math.abs(Number(raw)) / maxAbs) : 0;
           let kind = 'none';
-          if (value === 0) {
-            kind = 'flat';
-          } else if (value !== undefined) {
-            const strong = level > 0.5;
-            if (value > 0) kind = strong ? 'gain-strong' : 'gain-weak';
-            else kind = strong ? 'loss-strong' : 'loss-weak';
+          if (hasValue) {
+            if (Number(raw) === 0) {
+              kind = 'flat';
+            } else {
+              const strong = level > 0.5;
+              if (raw > 0) kind = strong ? 'gain-strong' : 'gain-weak';
+              else kind = strong ? 'loss-strong' : 'loss-weak';
+            }
           }
-          const title = value === undefined ? `${date} · 无数据` : `${date} · ${signedYuan(value)}`;
+          const label = !hasValue
+            ? ''
+            : mode === 'pct'
+              ? Math.abs(Number(raw)) < 0.05
+                ? '0.0%'
+                : signed(raw, 1)
+              : compactSignedYuan(raw);
+          const title = !point
+            ? `${date} · 无数据`
+            : `${date} · ${signedYuan(point.value)}${point.pct === null || point.pct === undefined ? '' : ` · ${signed(point.pct)}`}`;
           cells.push(
-            `<span class="calendar-cell ${kind}" title="${esc(title)}">${day}</span>`
+            `<span class="calendar-cell ${kind}" title="${esc(title)}">
+              <span class="cal-day">${day}</span><span class="cal-value">${label ? esc(label) : ''}</span>
+            </span>`
           );
         }
         return `<div class="calendar-month">
@@ -1681,6 +1877,7 @@
         </div>`;
       })
       .join('')}</div>`;
+    if (options.animate !== false) animateCalendarIn(container);
   }
 
   function bindHomeEvents() {
@@ -1698,6 +1895,22 @@
         state.homeSort = sort.value;
         state.homeFunds = dashboardFunds(state.portfolio);
         paintFundList();
+      });
+    }
+    const calToggle = document.getElementById('calendar-mode');
+    if (calToggle) {
+      calToggle.addEventListener('click', (event) => {
+        const button = event.target.closest('[data-cal-mode]');
+        if (!button) return;
+        const mode = button.dataset.calMode === 'pct' ? 'pct' : 'amount';
+        if (mode === state.calendarMode) return;
+        state.calendarMode = mode;
+        calToggle.querySelectorAll('[data-cal-mode]').forEach((item) => {
+          const active = item.dataset.calMode === mode;
+          item.classList.toggle('active', active);
+          item.setAttribute('aria-pressed', String(active));
+        });
+        paintCalendarChart(state.homeTrend || [], { animate: false });
       });
     }
   }
@@ -1737,6 +1950,7 @@
       state.portfolioCode = code;
       state.page = 1;
       paintFund();
+      animateViewIn(view());
     } catch (error) {
       view().innerHTML = `<div class="page-head"><a class="back-link" href="#/home">← 返回首页</a></div>${errorBox(error)}`;
     }
@@ -1800,6 +2014,16 @@
       0
     );
 
+    // 宽屏时净值卡放到右侧栏顶部，窄屏时仍留在基金信息卡内。
+    const latestCard = (extraClass) => `<article class="card latest-box ${extraClass}">
+      <div class="label">最新单位净值</div>
+      <div class="latest-row">
+        <div class="value">${num(latest.nav)}</div>
+        <div class="change ${signClass(change)}">${change === null || change === undefined ? '—' : signed(change)}</div>
+      </div>
+      <div class="date">净值日期 ${esc(latest.date || '—')}</div>
+    </article>`;
+
     view().innerHTML = `
       <div class="page-head detail-page-head">
         <div>
@@ -1813,42 +2037,35 @@
         </div>
       </div>
 
-      <article class="card fund-head">
-        <div class="fund-head-main">
-          <div class="fund-title-row">
-            ${sourcePill(source, label)}
-            ${statusPill(freshness)}
-            ${stats.start ? `<span class="muted-inline">${esc(stats.start)} ~ ${esc(stats.end)}</span>` : ''}
-          </div>
-          <div class="fund-sub">
-            <span>${esc(info.fund_type || '—')}</span><span class="sep">/</span>
-            <span>${esc(info.company || '—')}</span>
-            ${info.manager ? `<span class="sep">/</span><span>经理 ${esc(info.manager)}</span>` : ''}
-            ${info.full_name ? `<span class="sep">/</span><span>${esc(info.full_name)}</span>` : ''}
-          </div>
-          <div class="info-grid compact">
-            ${pins
-              .map(
-                ([key, value, mono]) => `<div class="info-item">
-                  <div class="k">${esc(key)}</div>
-                  <div class="v ${mono ? 'mono' : ''}">${esc(value)}</div>
-                </div>`
-              )
-              .join('')}
-          </div>
-        </div>
-        <div class="latest-box">
-          <div class="label">最新单位净值</div>
-          <div class="latest-row">
-            <div class="value">${num(latest.nav)}</div>
-            <div class="change ${signClass(change)}">${change === null || change === undefined ? '—' : signed(change)}</div>
-          </div>
-          <div class="date">净值日期 ${esc(latest.date || '—')}</div>
-        </div>
-      </article>
-
       <div class="detail-grid">
         <div class="detail-left">
+          <article class="card fund-head">
+            <div class="fund-head-main">
+              <div class="fund-title-row">
+                ${sourcePill(source, label)}
+                ${statusPill(freshness)}
+                ${stats.start ? `<span class="muted-inline">${esc(stats.start)} ~ ${esc(stats.end)}</span>` : ''}
+              </div>
+              <div class="fund-sub">
+                <span>${esc(info.fund_type || '—')}</span><span class="sep">/</span>
+                <span>${esc(info.company || '—')}</span>
+                ${info.manager ? `<span class="sep">/</span><span>经理 ${esc(info.manager)}</span>` : ''}
+                ${info.full_name ? `<span class="sep">/</span><span>${esc(info.full_name)}</span>` : ''}
+              </div>
+              <div class="info-grid compact">
+                ${pins
+                  .map(
+                    ([key, value, mono]) => `<div class="info-item">
+                      <div class="k">${esc(key)}</div>
+                      <div class="v ${mono ? 'mono' : ''}">${esc(value)}</div>
+                    </div>`
+                  )
+                  .join('')}
+              </div>
+            </div>
+            ${latestCard('latest-inline')}
+          </article>
+
           <article class="card panel chart-panel">
             <div class="panel-head">
               <div class="panel-title-row">${panelIcon('ssid_chart')}<span class="panel-title">净值走势</span></div>
@@ -1881,6 +2098,7 @@
         </div>
 
         <aside class="detail-right">
+          ${latestCard('latest-rail')}
           ${holdingSectionHtml(state.fundHolding, detail, source)}
         </aside>
       </div>`;
@@ -2020,7 +2238,7 @@
         </div>
 
         <div class="asset-actions">
-          ${STATIC_MODE ? '' : `<a class="btn primary asset-primary" href="#/import/${encodeURIComponent(source)}/${encodeURIComponent(detail.code)}">${materialIcon('screenshot_monitor', 'btn-icon')}导入支付宝截图</a>`}
+          ${STATIC_MODE ? '' : `<a class="btn primary asset-primary" href="#/import/${encodeURIComponent(source)}/${encodeURIComponent(detail.code)}">${materialIcon('screenshot_monitor', 'btn-icon')}导入交易记录</a>`}
           <div class="asset-actions-row">
             <button class="btn" data-action="portfolio-manual">${materialIcon('add', 'btn-icon')}手动添加</button>
             <button class="btn danger" data-action="portfolio-clear">${materialIcon('delete_sweep', 'btn-icon')}清空该基金</button>
@@ -2080,11 +2298,11 @@
         </div>
       </div>
       <div class="empty" style="padding:24px">
-        <p>还没有这只基金的交易记录。可以导入支付宝截图或手动补录一笔。</p>
+        <p>还没有这只基金的交易记录。可以导入交易记录（截图 / CSV）或手动补录一笔。</p>
       </div>
       <div id="import-slot"></div>
       <div class="asset-actions">
-        ${STATIC_MODE ? '' : `<a class="btn primary asset-primary" href="#/import/${encodeURIComponent(source || detail.source || '')}/${encodeURIComponent(detail.code)}">${materialIcon('screenshot_monitor', 'btn-icon')}导入支付宝截图</a>`}
+        ${STATIC_MODE ? '' : `<a class="btn primary asset-primary" href="#/import/${encodeURIComponent(source || detail.source || '')}/${encodeURIComponent(detail.code)}">${materialIcon('screenshot_monitor', 'btn-icon')}导入交易记录</a>`}
         <div class="asset-actions-row">
           <button class="btn" data-action="portfolio-manual">${materialIcon('add', 'btn-icon')}手动添加</button>
         </div>
@@ -2287,8 +2505,8 @@
     const head = `<div class="page-head detail-page-head">
       <div>
         <a class="back-link" href="#/fund/${encodeURIComponent(source)}/${encodeURIComponent(code)}">${materialIcon('arrow_back', 'btn-icon')}返回基金详情</a>
-        <h1 class="page-title">导入支付宝截图</h1>
-        <p class="page-sub">上传支付宝基金交易记录截图，核对 OCR 识别结果并选择目标基金代码入库</p>
+        <h1 class="page-title">导入交易记录</h1>
+        <p class="page-sub">上传支付宝截图识别，或导入 CSV 交易明细，核对后写入交易记录</p>
       </div>
     </div>`;
     let body;
@@ -2305,28 +2523,48 @@
     } else if (state.importResult) {
       body = importResultPageHtml(state.importResult, name);
     } else {
-      body = `<article class="card import-empty">
-        <span class="import-icon info"><span class="material-symbols-outlined" aria-hidden="true">upload_file</span></span>
-        <h2>选择支付宝截图</h2>
-        <p>支持支付宝基金交易记录截图（PNG / JPG），识别后可逐条核对再入库。</p>
-        <button class="btn primary" data-action="import-pick">${materialIcon('upload_file', 'btn-icon')}选择文件</button>
-        <input type="file" id="import-file" accept="image/*" hidden>
-        <p class="import-note">导入依赖可选 OCR 组件；若未安装可返回基金详情使用手动录入。</p>
-      </article>`;
+      body = `<div class="import-grid import-options">
+        <article class="card import-empty">
+          <span class="import-icon info"><span class="material-symbols-outlined" aria-hidden="true">screenshot_monitor</span></span>
+          <h2>支付宝截图识别</h2>
+          <p>支持支付宝基金交易记录截图（PNG / JPG），OCR 识别后可逐条核对再入库。</p>
+          <button class="btn primary" data-action="import-pick">${materialIcon('upload_file', 'btn-icon')}选择截图</button>
+          <input type="file" id="import-file" accept="image/*" hidden>
+          <p class="import-note">导入依赖可选 OCR 组件；若未安装可改用 CSV 或手动录入。</p>
+        </article>
+
+        <article class="card import-empty" id="import-csv-card">
+          <span class="import-icon info"><span class="material-symbols-outlined" aria-hidden="true">table_rows</span></span>
+          <h2>导入 CSV 交易明细</h2>
+          <p>支持 UTF-8 / GBK 编码的 CSV。列名可用「交易时间、类型、金额」，可选「状态、基金代码」。</p>
+          <div class="import-empty-actions">
+            <button class="btn primary" data-action="import-csv-pick">${materialIcon('upload_file', 'btn-icon')}选择 CSV 文件</button>
+            <button class="btn" data-action="import-csv-template">${materialIcon('download', 'btn-icon')}下载模板</button>
+          </div>
+          <input type="file" id="import-csv-file" accept=".csv,text/csv" hidden>
+          <p class="import-note">无表头时按「交易时间、类型、金额、状态」顺序读取；类型支持买入/卖出或 buy/sell。</p>
+        </article>
+      </div>`;
     }
     root.innerHTML = `${head}${body}`;
     bindImportPage();
+    animateViewIn(root);
   }
 
   function importResultPageHtml(result, fundName) {
+    const isCsv = result.origin === 'csv';
     const best = (result.candidates && result.candidates[0] && result.candidates[0].code) || '';
     const options = (result.candidates || [])
       .map(
         (item, index) =>
-          `<option value="${esc(item.code)}" ${index === 0 ? 'selected' : ''}>${esc(item.code)} · ${esc(item.name)}${index === 0 ? '（高匹配）' : ''}</option>`
+          `<option value="${esc(item.code)}" ${index === 0 ? 'selected' : ''}>${esc(item.code)} · ${esc(item.name)}${!isCsv && index === 0 ? '（高匹配）' : ''}</option>`
       )
       .join('');
     const valid = result.records.length;
+    const warnings = (result.warnings || []).filter(Boolean);
+    const warningText = warnings.length
+      ? `跳过 ${warnings.length} 行：${warnings.slice(0, 3).map((item) => esc(item)).join('；')}${warnings.length > 3 ? '…' : ''}`
+      : '';
     const previewRows = result.records
       .map(
         (record) => `<div class="preview-row">
@@ -2351,32 +2589,33 @@
     return `<div class="import-grid">
       <article class="card import-preview">
         <div class="import-head">
-          <h2>已上传截图</h2>
-          <span class="mono">${esc(state.importFileName || '未命名截图')}</span>
+          <h2>${isCsv ? '已导入 CSV' : '已上传截图'}</h2>
+          <span class="mono">${esc(state.importFileName || (isCsv ? '未命名.csv' : '未命名截图'))}</span>
         </div>
         <div class="preview-box">
           <div class="preview-head"><span>${esc(result.detected_name || fundName)}</span><span>交易记录</span></div>
           ${previewRows}
           ${ignoredRow}
         </div>
-        <button class="btn import-reselect" data-action="import-pick">${materialIcon('upload_file', 'btn-icon')}重新选择截图</button>
-        <input type="file" id="import-file" accept="image/*" hidden>
-        <p class="import-note">导入依赖可选 OCR 组件；若未安装可返回基金详情使用手动录入。</p>
+        <button class="btn import-reselect" data-action="${isCsv ? 'import-csv-pick' : 'import-pick'}">${materialIcon('upload_file', 'btn-icon')}${isCsv ? '重新选择 CSV' : '重新选择截图'}</button>
+        <input type="file" id="${isCsv ? 'import-csv-file' : 'import-file'}" accept="${isCsv ? '.csv,text/csv' : 'image/*'}" hidden>
+        <p class="import-note">${isCsv ? '支持 UTF-8 / GBK 编码；金额不含货币符号；时间可只写日期。' : '导入依赖可选 OCR 组件；若未安装可改用 CSV 或手动录入。'}</p>
       </article>
 
       <article class="card import-result">
         <div class="import-head">
-          <div class="panel-title-row">${panelIcon('fact_check')}<span class="panel-title">识别结果</span></div>
+          <div class="panel-title-row">${panelIcon('fact_check')}<span class="panel-title">${isCsv ? '解析结果' : '识别结果'}</span></div>
           <div class="import-badges">
             <span class="badge-flat info">有效交易 ${int(valid)} 笔</span>
             ${result.ignored ? `<span class="badge-flat">已忽略交易关闭 ${int(result.ignored)} 笔</span>` : ''}
+            ${warnings.length ? `<span class="badge-flat warn">跳过 ${int(warnings.length)} 行</span>` : ''}
           </div>
-          <p class="import-detected">识别到的基金名称：<b>${esc(result.detected_name || '未识别到基金名称')}</b></p>
+          <p class="import-detected">${isCsv ? 'CSV 基金代码' : '识别到的基金名称'}：<b>${isCsv ? esc(result.code || best || '未提供，请在下方填写') : esc(result.detected_name || '未识别到基金名称')}</b></p>
           <div class="import-form">
             <label class="tx-field"><span>基金代码（可手动修改）</span>
               <input id="import-code" class="input" maxlength="6" inputmode="numeric" value="${esc(best)}">
             </label>
-            <label class="tx-field"><span>候选基金匹配</span>
+            <label class="tx-field"><span>${isCsv ? '已知基金' : '候选基金匹配'}</span>
               <select id="import-candidate" class="select">${options}</select>
             </label>
           </div>
@@ -2390,6 +2629,7 @@
             <tbody>${rows}</tbody>
           </table>
         </div>
+        ${warningText ? `<div class="import-warnings">${warningText}</div>` : ''}
         <footer class="import-foot">
           <span id="import-selected-count">已勾选 ${int(valid)} 笔交易准备入库</span>
           <span class="import-foot-actions">
@@ -2422,6 +2662,29 @@
           importScreenshot(file);
         }
         input.value = '';
+      });
+    }
+    const csvInput = document.getElementById('import-csv-file');
+    if (csvInput) {
+      csvInput.addEventListener('change', () => {
+        const file = csvInput.files && csvInput.files[0];
+        if (file) importCsv(file);
+        csvInput.value = '';
+      });
+    }
+    const csvCard = document.getElementById('import-csv-card');
+    if (csvCard) {
+      const highlight = (on) => csvCard.classList.toggle('dragover', on);
+      csvCard.addEventListener('dragover', (event) => {
+        event.preventDefault();
+        highlight(true);
+      });
+      csvCard.addEventListener('dragleave', () => highlight(false));
+      csvCard.addEventListener('drop', (event) => {
+        event.preventDefault();
+        highlight(false);
+        const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
+        if (file) importCsv(file);
       });
     }
     const all = document.getElementById('import-select-all');
@@ -2467,6 +2730,8 @@
       slot.innerHTML = '';
       return;
     }
+    const isCsv = result.origin === 'csv';
+    const warnings = (result.warnings || []).filter(Boolean);
     const best = (result.candidates && result.candidates[0] && result.candidates[0].code) || '';
     const options = (result.candidates || [])
       .map((item) => `<option value="${esc(item.code)}">${esc(item.code)} ${esc(item.name)}</option>`)
@@ -2484,8 +2749,8 @@
     slot.innerHTML = `
       <div class="card panel">
         <div class="panel-head">
-          <span class="panel-title">识别结果</span>
-          <span class="panel-sub">识别到 ${result.records.length} 条有效交易${result.ignored ? ` · 已忽略 ${result.ignored} 条交易关闭` : ''} · ${esc(result.detected_name || '未识别到基金名称')}</span>
+          <span class="panel-title">${isCsv ? 'CSV 解析结果' : '识别结果'}</span>
+          <span class="panel-sub">${isCsv ? '解析到' : '识别到'} ${result.records.length} 条有效交易${result.ignored ? ` · 已忽略 ${result.ignored} 条交易关闭` : ''}${warnings.length ? ` · 跳过 ${warnings.length} 行` : ''} · ${esc(result.detected_name || (isCsv ? 'CSV 导入' : '未识别到基金名称'))}</span>
         </div>
         <div class="panel-body">
           <div class="form-row">
@@ -2541,6 +2806,293 @@
     }
   }
 
+  /* ------------------------------------------------------------ csv import */
+  const CSV_CLOSED_STATUS = new Set([
+    '交易关闭', '已关闭', '关闭', '撤销', '已撤销', '失败', '交易失败',
+    'cancelled', 'canceled', 'closed', 'failed', 'void',
+  ]);
+  const normalizeCsvHeader = (value) =>
+    String(value || '').trim().toLowerCase().replace(/[\s_\-()（）]/g, '');
+  const normalizeCsvAliases = (aliases) => aliases.map(normalizeCsvHeader);
+  const CSV_COLUMNS = {
+    time: normalizeCsvAliases(['交易时间', '交易日期', '日期', '时间', 'datetime', 'date', 'time', 'trade_time']),
+    type: normalizeCsvAliases(['类型', '交易类型', '买卖', '方向', 'type', 'side']),
+    amount: normalizeCsvAliases(['金额', '交易金额', '金额（元）', '金额(元)', 'amount', 'money']),
+    status: normalizeCsvAliases(['状态', '交易状态', 'status']),
+    code: normalizeCsvAliases(['基金代码', '代码', 'code', 'fund_code']),
+  };
+
+  function detectCsvDelimiter(text) {
+    const line = String(text || '').split(/\r?\n/).find((item) => item.trim()) || '';
+    const counts = { ',': 0, ';': 0, '\t': 0 };
+    let quoted = false;
+    for (const char of line) {
+      if (char === '"') quoted = !quoted;
+      else if (!quoted && counts[char] !== undefined) counts[char] += 1;
+    }
+    if (counts['\t'] > counts[','] && counts['\t'] >= counts[';']) return '\t';
+    if (counts[';'] > counts[',']) return ';';
+    return ',';
+  }
+
+  function parseCsvRows(text, delimiter) {
+    const rows = [];
+    let row = [];
+    let field = '';
+    let quoted = false;
+    for (let index = 0; index < text.length; index += 1) {
+      const char = text[index];
+      if (quoted) {
+        if (char === '"') {
+          if (text[index + 1] === '"') {
+            field += '"';
+            index += 1;
+          } else {
+            quoted = false;
+          }
+        } else {
+          field += char;
+        }
+      } else if (char === '"') {
+        quoted = true;
+      } else if (char === delimiter) {
+        row.push(field);
+        field = '';
+      } else if (char === '\n') {
+        row.push(field);
+        rows.push(row);
+        row = [];
+        field = '';
+      } else if (char !== '\r') {
+        field += char;
+      }
+    }
+    if (field !== '' || row.length) {
+      row.push(field);
+      rows.push(row);
+    }
+    return rows.filter((cells) => cells.some((cell) => String(cell).trim() !== ''));
+  }
+
+  function normalizeCsvTime(value) {
+    let text = String(value === null || value === undefined ? '' : value).trim();
+    if (!text) return null;
+    text = text
+      .replace(/(\d{2}:\d{2}:\d{2})\.\d+/, '$1')
+      .replace(/[年月]/g, '-')
+      .replace(/日/g, '')
+      .replace(/[./]/g, '-')
+      .replace(/[时点]/g, ':')
+      .replace(/[分秒]/g, '')
+      .replace(/[Tt]/, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const match = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?: (\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?$/);
+    if (!match) return null;
+    const [, yearText, monthText, dayText, hourText, minuteText, secondText] = match;
+    const year = Number(yearText);
+    const month = Number(monthText);
+    const day = Number(dayText);
+    const stamp = new Date(year, month - 1, day);
+    if (stamp.getFullYear() !== year || stamp.getMonth() !== month - 1 || stamp.getDate() !== day) {
+      return null;
+    }
+    const date = `${yearText}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    if (hourText === undefined) return date;
+    const hour = Number(hourText);
+    const minute = Number(minuteText);
+    const second = Number(secondText || 0);
+    if (hour > 23 || minute > 59 || second > 59) return null;
+    return `${date} ${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:${String(second).padStart(2, '0')}`;
+  }
+
+  function parseCsvAmount(value) {
+    const text = String(value === null || value === undefined ? '' : value)
+      .replace(/[¥￥$€,\s，]/g, '')
+      .replace(/元$/, '');
+    const amount = Number(text);
+    return Number.isFinite(amount) ? Math.abs(amount) : NaN;
+  }
+
+  function parseCsvType(value) {
+    const text = String(value === null || value === undefined ? '' : value)
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, '');
+    if (['买入', '买', '申购', '认购', '定投', 'buy', 'b'].includes(text)) return 'buy';
+    if (['卖出', '卖', '赎回', 'sell', 's'].includes(text)) return 'sell';
+    return null;
+  }
+
+  function normalizeCsvCode(value) {
+    const digits = String(value === null || value === undefined ? '' : value).replace(/\D/g, '');
+    if (digits.length < 4 || digits.length > 6) return '';
+    return digits.padStart(6, '0');
+  }
+
+  function csvHeaderMap(row) {
+    const map = {};
+    row.forEach((cell, index) => {
+      const key = normalizeCsvHeader(cell);
+      for (const [field, aliases] of Object.entries(CSV_COLUMNS)) {
+        if (map[field] === undefined && aliases.includes(key)) map[field] = index;
+      }
+    });
+    return map;
+  }
+
+  function parseCsvTransactions(text) {
+    const rows = parseCsvRows(String(text || '').replace(/^\uFEFF/, ''), detectCsvDelimiter(text));
+    if (!rows.length) throw new Error('CSV 文件为空');
+    let map = csvHeaderMap(rows[0]);
+    let start = 1;
+    const missing = ['time', 'type', 'amount'].filter((key) => map[key] === undefined);
+    if (missing.length) {
+      const first = rows[0];
+      const positional =
+        normalizeCsvTime(first[0]) && parseCsvType(first[1]) && parseCsvAmount(first[2]) > 0;
+      if (!positional) {
+        throw new Error('CSV 缺少必要列（交易时间 / 类型 / 金额），请参考模板');
+      }
+      map = { time: 0, type: 1, amount: 2, status: 3, code: 4 };
+      start = 0;
+    }
+
+    const records = [];
+    const warnings = [];
+    const codes = new Set();
+    let ignored = 0;
+    for (let index = start; index < rows.length; index += 1) {
+      const row = rows[index];
+      const line = index + 1;
+      const time = normalizeCsvTime(row[map.time]);
+      if (!time) {
+        warnings.push(`第 ${line} 行交易时间无法识别`);
+        continue;
+      }
+      const type = parseCsvType(row[map.type]);
+      if (!type) {
+        warnings.push(`第 ${line} 行交易类型无法识别`);
+        continue;
+      }
+      const amount = parseCsvAmount(row[map.amount]);
+      if (!(amount > 0)) {
+        warnings.push(`第 ${line} 行金额无效`);
+        continue;
+      }
+      if (map.status !== undefined && CSV_CLOSED_STATUS.has(String(row[map.status] || '').trim().toLowerCase())) {
+        ignored += 1;
+        continue;
+      }
+      if (map.code !== undefined) {
+        const code = normalizeCsvCode(row[map.code]);
+        if (code) codes.add(code);
+      }
+      records.push({ type, amount, trade_time: time, status: 'ok', source: 'csv' });
+    }
+
+    if (!records.length) {
+      throw new Error(warnings[0] ? `没有可导入的交易：${warnings[0]}` : '没有可导入的交易');
+    }
+    if (records.length > 1000) {
+      throw new Error('单次最多导入 1000 条交易，请拆分 CSV 后导入');
+    }
+    if (codes.size > 1) {
+      throw new Error(`CSV 包含多个基金代码（${[...codes].join('、')}），请按单只基金拆分后导入`);
+    }
+    return {
+      records,
+      warnings,
+      ignored,
+      code: codes.size === 1 ? [...codes][0] : '',
+    };
+  }
+
+  async function readCsvText(file) {
+    const buffer = await file.arrayBuffer();
+    let text = new TextDecoder('utf-8', { fatal: false }).decode(buffer);
+    if (text.includes('\uFFFD')) {
+      try {
+        text = new TextDecoder('gb18030').decode(buffer);
+      } catch (_) {
+        /* 保留 UTF-8 解码结果 */
+      }
+    }
+    return text.replace(/^\uFEFF/, '');
+  }
+
+  function downloadImportTemplate() {
+    const lines = [
+      '交易时间,类型,金额,状态',
+      '2026-01-05 14:30:00,买入,1000.00,',
+      '2026-02-10 10:00:00,卖出,500.00,',
+      '2026-03-02,买入,800.00,',
+    ];
+    const blob = new Blob([`\uFEFF${lines.join('\r\n')}\r\n`], {
+      type: 'text/csv;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = '基金交易导入模板.csv';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function importCsv(file) {
+    if (!file) return;
+    if (!/\.(csv|txt)$/i.test(file.name)) {
+      toast('请选择 .csv 文件', 'error');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      toast('CSV 文件不能超过 5MB', 'error');
+      return;
+    }
+    try {
+      const text = await readCsvText(file);
+      const parsed = parseCsvTransactions(text);
+      const known = uniqueCodes();
+      const nameByCode = new Map(known.map((item) => [item.code, item.name]));
+      const currentName =
+        state.fund && state.fund.detail && state.fund.detail.info
+          ? displayName(state.fund.detail.info.name)
+          : '';
+      if (state.importCode) {
+        nameByCode.set(state.importCode, nameByCode.get(state.importCode) || currentName || state.importCode);
+      }
+      const csvCode = parsed.code || state.importCode || '';
+      if (csvCode) {
+        nameByCode.set(csvCode, nameByCode.get(csvCode) || currentName || csvCode);
+      }
+      const candidates = [];
+      if (csvCode) candidates.push({ code: csvCode, name: nameByCode.get(csvCode) || csvCode });
+      for (const item of known) {
+        if (item.code !== csvCode) candidates.push(item);
+      }
+      state.importFileName = file.name;
+      state.importResult = {
+        origin: 'csv',
+        code: parsed.code,
+        records: parsed.records,
+        ignored: parsed.ignored,
+        warnings: parsed.warnings,
+        candidates,
+        detected_name: csvCode ? nameByCode.get(csvCode) : 'CSV 导入',
+      };
+      toast(
+        `已解析 ${parsed.records.length} 条交易${parsed.warnings.length ? `，跳过 ${parsed.warnings.length} 行` : ''}`,
+        'success'
+      );
+      if (currentRoute().name === 'import') await renderImportPage(state.importSource, state.importCode);
+      else renderImportPanel();
+    } catch (error) {
+      toast(error.message, 'error');
+    }
+  }
+
   async function confirmImport() {
     const input = document.getElementById('import-code');
     const code = (input && input.value ? input.value : '').trim();
@@ -2566,7 +3118,7 @@
             amount: record.amount,
             trade_time: record.trade_time,
             status: record.status,
-            source: 'alipay',
+            source: record.source || 'alipay',
           })),
         }),
       });
@@ -2685,11 +3237,10 @@
     return Array.from(map, ([code, name]) => ({ code, name })).sort((a, b) => a.code.localeCompare(b.code));
   }
 
-  async function renderCompareTab(root) {
+  async function renderCompareTab(root, token) {
     const codes = uniqueCodes();
     const active = state.settingsCompareCode || (codes[0] && codes[0].code) || '';
-
-    root.innerHTML = `
+    const form = `
       <div class="settings-section">
         <form class="compare-form" id="compare-form">
           <input id="compare-code" list="compare-codes" value="${esc(active)}" placeholder="输入 6 位基金代码" autocomplete="off" spellcheck="false">
@@ -2699,16 +3250,34 @@
           <button class="btn primary" type="submit">对比</button>
           <span class="panel-sub">收益率以各源自身最早净值为基准</span>
         </form>
-      </div>
-      <div id="compare-body"></div>`;
+      </div>`;
 
     if (!active) {
-      document.getElementById('compare-body').innerHTML =
-        '<div class="empty"><h3>还没有可对比的数据</h3><p>先同步至少一个数据源。</p></div>';
+      if (!beginTabCommit(root, token)) return;
+      root.innerHTML = `${form}<div class="empty"><h3>还没有可对比的数据</h3><p>先同步至少一个数据源。</p></div>`;
       return;
     }
+
     state.settingsCompareCode = active;
-    await loadCompare(active);
+    let data = null;
+    let error = null;
+    try {
+      data = await api(API.compare(active));
+    } catch (caught) {
+      error = caught;
+    }
+    if (!beginTabCommit(root, token)) return;
+    root.innerHTML = `${form}<div id="compare-body"></div>`;
+    const body = document.getElementById('compare-body');
+    if (error) {
+      body.innerHTML = errorBox(error);
+      return;
+    }
+    if (!data.sources.length) {
+      body.innerHTML = `<div class="empty"><h3>没有 ${esc(active)} 的数据</h3><p>该代码尚未在任何数据源中同步。</p></div>`;
+      return;
+    }
+    paintCompare(data);
   }
 
   async function loadCompare(code) {
@@ -2717,12 +3286,14 @@
     body.innerHTML = '<div class="loading">加载中…</div>';
     try {
       const data = await api(API.compare(code));
+      if (!state.settingsOpen || state.settingsTab !== 'compare' || !body.isConnected) return;
       if (!data.sources.length) {
         body.innerHTML = `<div class="empty"><h3>没有 ${esc(code)} 的数据</h3><p>该代码尚未在任何数据源中同步。</p></div>`;
         return;
       }
       paintCompare(data);
     } catch (error) {
+      if (!state.settingsOpen || state.settingsTab !== 'compare' || !body.isConnected) return;
       body.innerHTML = errorBox(error);
     }
   }
@@ -2897,11 +3468,12 @@
   }
 
   /* -------------------------------------------------------------- status */
-  async function renderStatusTab(root) {
+  async function renderStatusTab(root, token) {
     let data;
     try {
       data = await api(API.status);
     } catch (error) {
+      if (!beginTabCommit(root, token)) return;
       root.innerHTML = errorBox(error);
       return;
     }
@@ -2969,6 +3541,7 @@
         .join('')
       : '<tr><td colspan="7" class="muted">还没有任务日志</td></tr>';
 
+    if (!beginTabCommit(root, token)) return;
     root.innerHTML = `
       <div class="settings-section">
         <p class="panel-sub">预期最新交易日 ${esc(data.expected_date)}（20:00 前按上一交易日计算，未内置节假日表）</p>
@@ -3066,8 +3639,9 @@
     return `${(value / 1024 / 1024).toFixed(1)} MB`;
   }
 
-  async function renderPoolTab(root) {
+  async function renderPoolTab(root, token) {
     if (STATIC_MODE) {
+      if (!beginTabCommit(root, token)) return;
       root.innerHTML = `<div class="card panel"><div class="empty">
         <h3>静态站点只读</h3>
         <p>GitHub Pages 版本不支持修改基金池和触发同步。基金池由仓库中的 config.yaml 和 Actions 同步维护。</p>
@@ -3087,6 +3661,7 @@
       )
       .join('');
 
+    if (!beginTabCommit(root, token)) return;
     root.innerHTML = `
       <div class="settings-section">
         <div class="panel-head compact-head">
@@ -3162,7 +3737,7 @@
     renderJobPanel(state.job);
   }
 
-  async function renderSourcesTab(root) {
+  async function renderSourcesTab(root, token) {
     if (STATIC_MODE) {
       const overview = state.overview || { sources: [] };
       const cards = overview.sources
@@ -3179,15 +3754,16 @@
           </div>`
         )
         .join('');
+      if (!beginTabCommit(root, token)) return;
       root.innerHTML = `<div class="settings-section"><p class="panel-sub">GitHub Pages 静态站点只展示数据源概况，数据由 Actions 定时同步。</p></div>${cards}`;
       return;
     }
-
     const data = await loadConfig(true);
     if (!state.overview) await refreshOverview();
     const params = configParams(data);
     const storageRows = configStorageRows(data);
     const manageRows = configManageRows(data);
+    if (!beginTabCommit(root, token)) return;
     root.innerHTML = `
       <div class="card panel">
         <div class="panel-head">
@@ -3545,8 +4121,10 @@
     state.settingsTab = tab;
     if (options.code) state.settingsCompareCode = options.code;
     const modal = document.getElementById('settings-modal');
+    const wasHidden = !modal || modal.hidden;
     if (modal) modal.hidden = false;
     document.body.classList.add('modal-open');
+    if (wasHidden) animateModalOpen(modal);
     document.querySelectorAll('#modal-tabs [data-modal-tab]').forEach((button) => {
       button.classList.toggle('active', button.dataset.modalTab === tab);
     });
@@ -3556,41 +4134,73 @@
   }
 
   function closeSettings() {
+    if (!state.settingsOpen) return;
     state.settingsOpen = false;
-    disposeModalCharts();
-    const modal = document.getElementById('settings-modal');
-    if (modal) modal.hidden = true;
     document.body.classList.remove('modal-open');
-    if (lastFocusedElement && lastFocusedElement.isConnected) {
-      try {
-        lastFocusedElement.focus();
-      } catch (_) {
-        /* 元素已不可聚焦 */
+    const modal = document.getElementById('settings-modal');
+    const finishClose = () => {
+      if (modal) modal.hidden = true;
+      disposeModalCharts();
+      if (lastFocusedElement && lastFocusedElement.isConnected) {
+        try {
+          lastFocusedElement.focus();
+        } catch (_) {
+          /* 元素已不可聚焦 */
+        }
       }
-    }
-    lastFocusedElement = null;
-    const here = currentRoute();
-    if (here.name === 'config' || here.name === 'status' || here.name === 'compare') {
-      history.replaceState(null, '', '#/home');
-    }
-    route();
+      lastFocusedElement = null;
+      const here = currentRoute();
+      if (here.name === 'config' || here.name === 'status' || here.name === 'compare') {
+        history.replaceState(null, '', '#/home');
+      }
+      // 关闭弹窗后页面本来就在下面，跳过这一次整页入场动效，避免像重新加载。
+      skipNextViewAnimation = true;
+      route();
+    };
+    if (!animateModalClose(modal, finishClose)) finishClose();
+  }
+
+  let settingsRenderSeq = 0;
+
+  // 切换页签时先等新内容准备好，再一次性替换，避免白屏和弹窗高度抖动。
+  function beginTabCommit(root, token) {
+    if (!root || !state.settingsOpen) return false;
+    if (token !== undefined && token !== settingsRenderSeq) return false;
+    disposeModalCharts();
+    root.scrollTop = 0;
+    return true;
   }
 
   async function renderSettingsTab() {
     const body = document.getElementById('modal-body');
     if (!body || !state.settingsOpen) return;
-    disposeModalCharts();
+    const token = ++settingsRenderSeq;
     const sub = document.getElementById('modal-sub');
     if (sub) sub.textContent = `当前数据源：${(activeSourceData() || {}).label || '—'}`;
-    body.innerHTML = '<div class="loading">加载中…</div>';
+    const firstPaint = !body.firstElementChild;
+    if (firstPaint) body.innerHTML = '<div class="loading">加载中…</div>';
+    body.setAttribute('aria-busy', 'true');
+    // 本地接口通常几十毫秒返回，慢请求才显示淡出提示，避免快速切换时闪一下。
+    const loadingTimer = firstPaint
+      ? null
+      : setTimeout(() => {
+        if (token === settingsRenderSeq) body.classList.add('is-loading');
+      }, 150);
 
     try {
-      if (state.settingsTab === 'pool') await renderPoolTab(body);
-      else if (state.settingsTab === 'sources') await renderSourcesTab(body);
-      else if (state.settingsTab === 'compare') await renderCompareTab(body);
-      else await renderStatusTab(body);
+      if (state.settingsTab === 'pool') await renderPoolTab(body, token);
+      else if (state.settingsTab === 'sources') await renderSourcesTab(body, token);
+      else if (state.settingsTab === 'compare') await renderCompareTab(body, token);
+      else await renderStatusTab(body, token);
     } catch (error) {
-      body.innerHTML = errorBox(error);
+      if (beginTabCommit(body, token)) body.innerHTML = errorBox(error);
+    } finally {
+      if (loadingTimer) clearTimeout(loadingTimer);
+      if (token === settingsRenderSeq) {
+        body.classList.remove('is-loading');
+        body.removeAttribute('aria-busy');
+        animateTabIn(body);
+      }
     }
   }
 
@@ -3660,6 +4270,15 @@
     if (action === 'import-pick') {
       const input = document.getElementById('import-file');
       if (input) input.click();
+      return true;
+    }
+    if (action === 'import-csv-pick') {
+      const input = document.getElementById('import-csv-file');
+      if (input) input.click();
+      return true;
+    }
+    if (action === 'import-csv-template') {
+      downloadImportTemplate();
       return true;
     }
     if (action === 'tx-type') {
@@ -3860,7 +4479,9 @@
     document.getElementById('modal-tabs').addEventListener('click', (event) => {
       const button = event.target.closest('[data-modal-tab]');
       if (!button) return;
-      state.settingsTab = button.dataset.modalTab;
+      const tab = button.dataset.modalTab;
+      if (tab === state.settingsTab && button.classList.contains('active')) return;
+      state.settingsTab = tab;
       document.querySelectorAll('#modal-tabs [data-modal-tab]').forEach((item) => {
         item.classList.toggle('active', item === button);
       });

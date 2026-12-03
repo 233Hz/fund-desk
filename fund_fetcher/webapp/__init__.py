@@ -134,6 +134,7 @@ def create_app(cfg: AppConfig) -> Flask:
             "cloud.js",
             "supabase-config.js",
             "vendor/echarts.min.js",
+            "vendor/gsap.min.js",
             "vendor/supabase.js",
         ):
             try:
@@ -785,7 +786,7 @@ def create_app(cfg: AppConfig) -> Flask:
             except ValueError:
                 abort(400, description=f"交易时间格式错误：{raw_time!r}")
             source = entry.get("source")
-            if source not in {"alipay", "manual"}:
+            if source not in {"alipay", "manual", "csv"}:
                 source = "manual"
             items.append(
                 {

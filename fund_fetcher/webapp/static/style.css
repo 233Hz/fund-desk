@@ -759,6 +759,9 @@ button { font: inherit; color: inherit; }
   color: var(--text);
   line-height: 1.5;
 }
+.data-table td.up { color: var(--up); }
+.data-table td.down { color: var(--down); }
+.data-table td.flat { color: var(--text); }
 .data-table tbody tr { transition: background-color var(--duration) var(--ease); }
 .data-table tbody tr:hover { background: var(--panel-2); }
 .data-table tbody tr:last-child td { border-bottom: 0; }
@@ -793,6 +796,8 @@ button { font: inherit; color: inherit; }
 }
 .tag-hold::before { content: none; }
 .cell-sub { margin-top: 2px; font-size: 12px; line-height: 16px; color: var(--muted); font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.cell-sub.up { color: var(--up); }
+.cell-sub.down { color: var(--down); }
 .actions-cell { display: flex; align-items: center; gap: 8px; }
 .actions-cell .link-btn { font-size: 12px; }
 .weight-cell { display: inline-flex; align-items: center; gap: 8px; justify-content: flex-end; }
@@ -947,6 +952,8 @@ button { font: inherit; color: inherit; }
 }
 .rail-head .panel-title { font-size: 20px; line-height: 28px; }
 .rail-sub { font-family: var(--mono); font-size: 12px; font-weight: 400; color: var(--muted); white-space: nowrap; }
+.rail-sub.up { color: var(--up); }
+.rail-sub.down { color: var(--down); }
 .rail-detail {
   padding: 4px 12px;
   border: 1px solid var(--line);
@@ -1051,24 +1058,35 @@ button { font: inherit; color: inherit; }
 .calendar-month-title { margin: 0 0 8px; font-size: 12px; line-height: 16px; font-weight: 700; letter-spacing: .1px; color: var(--muted); }
 .calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
 .calendar-cell {
-  display: grid;
-  place-items: center;
-  height: 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  height: 42px;
+  padding: 3px 2px;
   border-radius: var(--radius-xs);
   background: var(--panel-3);
   font-family: var(--mono);
   font-size: 12px;
-  line-height: 16px;
+  line-height: 14px;
   color: var(--text);
   font-variant-numeric: tabular-nums;
+  overflow: hidden;
 }
+.calendar-cell .cal-day { font-size: 10px; line-height: 12px; font-weight: 500; letter-spacing: .1px; opacity: .72; }
+.calendar-cell .cal-value { min-height: 12px; font-size: 10px; line-height: 12px; font-weight: 700; letter-spacing: -.2px; white-space: nowrap; }
 .calendar-cell.none { background: transparent; color: var(--dim); }
+.calendar-cell.none .cal-day { opacity: .55; }
 .calendar-cell.flat { background: var(--panel-3); color: var(--text); }
+.calendar-cell.flat .cal-value { color: var(--muted); }
 .calendar-cell.gain-weak { background: var(--color-gain-container); color: var(--color-gain-strong); }
 .calendar-cell.gain-strong { background: var(--color-gain); color: #ffffff; }
 .calendar-cell.loss-weak { background: var(--color-loss-container); color: var(--color-loss-strong); }
 .calendar-cell.loss-strong { background: var(--color-loss); color: #ffffff; }
 .cal-legend { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; line-height: 18px; color: var(--muted); }
+.cal-legend .is-loss { color: var(--down); }
+.cal-legend .is-gain { color: var(--up); }
 .cal-swatch { display: block; width: 12px; height: 12px; border-radius: var(--radius-xs); border: 1px solid var(--line); }
 .cal-swatch.loss-2 { background: var(--color-loss-container); }
 .cal-swatch.flat { background: var(--panel-3); }
@@ -1106,6 +1124,12 @@ button { font: inherit; color: inherit; }
   flex-direction: column;
   gap: 4px;
   text-align: left;
+}
+/* 宽屏时净值卡移到右侧栏顶部；窄屏继续放在基金信息卡里 */
+.latest-rail { display: none; width: auto; padding: 20px; }
+@media (min-width: 1280px) {
+  .latest-inline { display: none; }
+  .latest-rail { display: flex; }
 }
 .latest-box .label { font-size: 12px; line-height: 18px; font-weight: 400; color: var(--muted); }
 .latest-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
@@ -1146,6 +1170,7 @@ button { font: inherit; color: inherit; }
 }
 .detail-left { display: flex; flex-direction: column; gap: var(--section-gap); min-width: 0; }
 .detail-left > .panel { margin-bottom: 0; }
+.detail-left > .fund-head { margin-bottom: 0; }
 .detail-left, .detail-right { min-width: 0; }
 .detail-right { display: flex; flex-direction: column; gap: 16px; }
 .detail-right > * { margin-bottom: 0; }
@@ -1412,6 +1437,15 @@ button { font: inherit; color: inherit; }
 }
 @media (min-width: 1024px) {
   .import-grid { grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); }
+}
+
+/* CSV / 截图两种导入入口 */
+.import-grid.import-options { grid-template-columns: minmax(0, 1fr); align-items: stretch; }
+.import-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.import-empty.dragover { border-color: var(--color-zinc); background: var(--panel-2); }
+.import-warnings { padding: 0 24px 12px; font-size: 12px; line-height: 18px; color: var(--muted); }
+@media (min-width: 768px) {
+  .import-grid.import-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 /* ------------------------------------------------------ pagination */
@@ -1688,9 +1722,7 @@ button { font: inherit; color: inherit; }
   border-radius: var(--radius);
   box-shadow: 0 20px 25px -5px rgba(0, 0, 0, .1), 0 8px 10px -6px rgba(0, 0, 0, .1);
   overflow: hidden;
-  animation: corp-fade-in var(--duration) var(--ease);
 }
-@keyframes corp-fade-in { from { opacity: 0; transform: scale(.99); } to { opacity: 1; transform: scale(1); } }
 .modal-dialog:focus, .modal-dialog:focus-visible { outline: none; }
 .modal-head {
   display: flex;
@@ -1751,7 +1783,9 @@ button { font: inherit; color: inherit; }
   display: flex;
   flex-direction: column;
   gap: 24px;
+  transition: opacity .12s var(--ease);
 }
+.modal-body.is-loading { opacity: .6; pointer-events: none; }
 .modal-body > * { flex: 0 0 auto; }
 .modal-body .panel { margin-bottom: 0; }
 .modal-body .panel-head { padding: 16px; border-bottom: 0; }
@@ -1781,7 +1815,6 @@ body.modal-open { overflow: hidden; }
   color: var(--text);
   font-size: 13px;
   box-shadow: var(--shadow-popover);
-  animation: corp-fade-in var(--duration) var(--ease);
 }
 .toast.success { border-color: #bbf7d0; }
 .toast.error { border-color: #fecaca; color: var(--bad); }
@@ -1795,13 +1828,13 @@ body.modal-open { overflow: hidden; }
 /* ------------------------------------------------------------ responsive */
 @media (min-width: 768px) {
   .dash-rail { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
-  .calendar-months { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
 @media (min-width: 1024px) {
   .dash-top { grid-template-columns: repeat(12, minmax(0, 1fr)); }
   .trend-card { grid-column: span 7; }
   .alloc-card { grid-column: span 5; }
+  .calendar-months { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
 @media (min-width: 1280px) {

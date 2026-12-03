@@ -254,6 +254,23 @@ def test_portfolio_api_flow(portfolio_client) -> None:
     assert client.get("/api/portfolio").get_json()["items"] == []
 
 
+def test_csv_source_and_date_only_time_are_kept(portfolio_client) -> None:
+    client = portfolio_client
+    response = client.post(
+        "/api/portfolio/transactions",
+        json={
+            "code": "000001",
+            "transactions": [
+                {"type": "buy", "amount": 500, "trade_time": "2026-01-02", "source": "csv"},
+            ],
+        },
+    )
+    assert response.status_code == 200
+    detail = client.get("/api/portfolio/000001").get_json()
+    assert detail["transactions"][0]["source"] == "csv"
+    assert detail["transactions"][0]["trade_time"] == "2026-01-02 00:00:00"
+
+
 def test_cancelled_transactions_are_ignored_by_api(portfolio_client) -> None:
     client = portfolio_client
     response = client.post(
