@@ -1524,11 +1524,117 @@ button { font: inherit; color: inherit; }
 
 /* CSV / 截图两种导入入口 */
 .import-grid.import-options { grid-template-columns: minmax(0, 1fr); align-items: stretch; }
+.import-grid.import-options.import-single { max-width: 720px; margin: 0 auto; }
 .import-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .import-empty.dragover { border-color: var(--color-zinc); background: var(--panel-2); }
+.import-fund-pick {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  width: 100%;
+  max-width: 440px;
+  text-align: left;
+}
 .import-warnings { padding: 0 24px 12px; font-size: 12px; line-height: 18px; color: var(--muted); }
 @media (min-width: 768px) {
   .import-grid.import-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .import-grid.import-options.import-single { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* CSV 表格编辑器（简易 Excel） */
+.csv-editor { padding: 0; overflow: hidden; }
+.csv-editor .panel-head { padding: 18px 20px; border-bottom: 1px solid var(--line); }
+.csv-grid-wrap { overflow: auto; background: var(--panel); }
+.csv-grid {
+  width: 100%;
+  min-width: 640px;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.csv-grid th, .csv-grid td {
+  height: 38px;
+  padding: 0;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.csv-grid tr > *:last-child { border-right: 0; }
+.csv-grid tbody tr:last-child > * { border-bottom: 0; }
+.csv-grid thead th {
+  height: 34px;
+  padding: 0 10px;
+  background: var(--panel-2);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-align: left;
+  white-space: nowrap;
+}
+.csv-grid thead th.num { text-align: right; }
+.csv-grid .csv-corner,
+.csv-grid .csv-rownum {
+  width: 44px;
+  background: var(--panel-2);
+  color: var(--muted);
+  text-align: center;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 400;
+}
+.csv-grid .csv-rownum { border-right: 1px solid var(--line); }
+.csv-grid .csv-col-index { width: 44px; }
+.csv-grid .csv-col-type { width: 140px; }
+.csv-grid .csv-col-amount { width: 160px; }
+.csv-grid .csv-col-action { width: 40px; }
+.csv-grid .csv-cell {
+  width: 100%;
+  height: 37px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0 10px;
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 13px;
+}
+.csv-grid .csv-cell:focus { outline: none; }
+.csv-grid td:focus-within { background: var(--panel-2); box-shadow: inset 0 0 0 2px var(--text); }
+.csv-grid .csv-amount { text-align: right; font-family: var(--mono); }
+.csv-grid .csv-type { padding-right: 4px; font-size: 12px; }
+.csv-grid .csv-row-action { padding: 0; }
+.csv-grid .csv-row-action-inner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 38px;
+}
+.csv-grid .csv-row-del {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--dim);
+  cursor: pointer;
+  line-height: 0;
+  opacity: .28;
+  transition: opacity .15s, background-color .15s, color .15s;
+}
+.csv-grid tr:hover .csv-row-del,
+.csv-grid .csv-row-del:focus-visible { opacity: 1; }
+.csv-grid .csv-row-del:hover { background: var(--line); color: var(--text); }
+.csv-grid .csv-row-del svg { display: block; }
+.csv-editor .import-foot { border-top: 1px solid var(--line); }
+@media (max-width: 639px) {
+  .csv-grid .csv-col-type { width: 104px; }
+  .csv-grid .csv-col-amount { width: 120px; }
+  .csv-grid .csv-row-del { opacity: 1; }
+}
+@media (min-width: 768px) {
+  .import-fund-pick { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); max-width: none; }
 }
 
 /* ------------------------------------------------------ pagination */
@@ -1826,15 +1932,6 @@ button { font: inherit; color: inherit; }
   overflow: hidden;
 }
 .modal-dialog:focus, .modal-dialog:focus-visible { outline: none; }
-.import-dialog { width: min(520px, 100%); }
-.import-dialog .modal-body { gap: 14px; }
-.import-dialog-foot {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 16px 24px;
-  border-top: 1px solid var(--line);
-}
 .modal-head {
   display: flex;
   align-items: flex-start;

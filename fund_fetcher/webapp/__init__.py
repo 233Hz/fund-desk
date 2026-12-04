@@ -270,7 +270,29 @@ def create_app(cfg: AppConfig) -> Flask:
                         fund["code"],
                         {"code": fund["code"], "name": fund_name, "source": name},
                     )
-        return list(found.values())[:10]
+        if found:
+            return list(found.values())[:10]
+        if not normalized:
+            return []
+        # 本地基金池没有这只基金时，再按截图里的名称去天天基金搜索，
+        # 避免截图导入还要手动输入代码。网络失败不影响原本的导入流程。
+        client = EastmoneySource(HttpClient(cfg.http))
+        try:
+            results = client.search_funds(target)
+        except (SourceError, HttpError) as exc:
+            log.debug("截图基金名称搜索失败：%s", exc)
+            return []
+        finally:
+            client.http.close()
+        best = pick_fund_candidate(target, results)
+        if best is None:
+            return []
+        ordered = [best, *(item for item in results if item.get("code") != best.get("code"))]
+        return [
+            {"code": item["code"], "name": item["name"], "source": "eastmoney"}
+            for item in ordered[:10]
+            if item.get("code") and item.get("name")
+        ]
 
     def require_code(value: str | None) -> str:
         if not value or not CODE_RE.match(value):

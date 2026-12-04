@@ -30,7 +30,7 @@
     <div class="header-actions">
       <a class="job-badge" id="job-badge" href="#/home" hidden></a>
       <span class="account-slot" id="account-slot"></span>
-      <button class="btn" id="import-btn" title="导入交易记录（仅本地版）" hidden>
+      <button class="btn" id="import-btn" title="导入交易记录">
         <span class="material-symbols-outlined btn-icon" aria-hidden="true">upload_file</span>
         导入
       </button>
@@ -69,34 +69,6 @@
       <button data-modal-tab="account">账户与云同步</button>
     </nav>
     <div class="modal-body" id="modal-body"></div>
-  </div>
-</div>
-
-<div id="import-modal" class="modal" hidden>
-  <div class="modal-backdrop" data-action="import-close"></div>
-  <div class="modal-dialog import-dialog" role="dialog" aria-modal="true" aria-labelledby="import-title" tabindex="-1">
-    <header class="modal-head">
-      <div>
-        <h2 id="import-title">导入交易记录</h2>
-        <p class="modal-sub">本地版：上传支付宝截图识别，或导入 CSV 交易明细</p>
-      </div>
-      <button class="icon-btn" data-action="import-close" aria-label="关闭导入">
-        <span class="material-symbols-outlined" aria-hidden="true">close</span>
-      </button>
-    </header>
-    <div class="modal-body">
-      <label class="tx-field"><span>选择基金</span>
-        <select class="select" id="import-fund-select"></select>
-      </label>
-      <label class="tx-field"><span>或输入基金代码</span>
-        <input class="input" id="import-fund-code" maxlength="6" inputmode="numeric" placeholder="6 位基金代码" autocomplete="off">
-      </label>
-      <p class="hint-line">选择或输入基金代码后进入导入页，核对识别结果再写入交易记录。云端静态版不提供此入口。</p>
-    </div>
-    <footer class="import-dialog-foot">
-      <button class="btn" data-action="import-close">取消</button>
-      <button class="btn primary" data-action="import-go">去导入</button>
-    </footer>
   </div>
 </div>
 

@@ -261,6 +261,47 @@ def test_ocr_import_matches_fund_name(client, monkeypatch) -> None:
     assert payload["records"][0]["amount"] == 1000.0
 
 
+def test_ocr_import_searches_eastmoney_when_local_missing(client, monkeypatch) -> None:
+    import io
+
+    import fund_fetcher.webapp as webapp
+    from fund_fetcher.sources.eastmoney import EastmoneySource
+
+    monkeypatch.setattr(
+        webapp,
+        "extract_transactions",
+        lambda path: {
+            "records": [
+                {
+                    "type": "buy",
+                    "amount": 500.0,
+                    "trade_time": "2026-12-01 10:00:00",
+                    "status": "ok",
+                    "name": "测试新基金C",
+                }
+            ],
+            "detected_name": "测试新基金C",
+            "cancelled": 0,
+        },
+    )
+    monkeypatch.setattr(
+        EastmoneySource,
+        "search_funds",
+        lambda self, keyword: [
+            {"code": "019052", "name": "测试新基金C", "company": "测试基金"},
+        ],
+    )
+    response = client.post(
+        "/api/portfolio/import",
+        data={"file": (io.BytesIO(b"fake"), "shot.png")},
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 200
+    payload = response.get_json()
+    # 本地基金池没有这只基金时，回退到天天基金搜索，避免手动填代码
+    assert payload["candidates"][0]["code"] == "019052"
+
+
 def test_convert_amount(client, monkeypatch) -> None:
     from fund_fetcher.sources.eastmoney import EastmoneySource
 

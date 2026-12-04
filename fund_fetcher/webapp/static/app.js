@@ -206,6 +206,10 @@
     importSource: '',
     importCode: '',
     importFileName: '',
+    csvSource: '',
+    csvCode: '',
+    csvFundName: '',
+    csvRows: [],
     manifest: null,
     navCache: new Map(),
     authEmail: '',
@@ -1140,8 +1144,12 @@
       return;
     }
 
-    if (here.name === 'import' && here.parts[1] && here.parts[2]) {
-      await renderImportPage(here.parts[1], here.parts[2]);
+    if (here.name === 'import') {
+      if (here.parts[1] === 'csv' && here.parts[2] && here.parts[3]) {
+        await renderCsvEditor(here.parts[2], here.parts[3]);
+      } else {
+        await renderImportPage(here.parts[1] || '', here.parts[2] || '');
+      }
       return;
     }
 
@@ -2540,33 +2548,39 @@
   }
 
   async function renderImportPage(source, code) {
-    if (STATIC_MODE) {
-      location.hash = '#/home';
-      return;
-    }
     const root = view();
     root.classList.add('view-import');
-    state.importSource = source;
-    state.importCode = code;
+    state.importSource = source || '';
+    state.importCode = code || '';
     root.innerHTML = '<div class="loading">加载中…</div>';
+    const hasFund = Boolean(source && code);
     let payload = null;
-    try {
-      payload = await loadFund(source, code);
-    } catch (_) {
-      payload = null;
+    if (hasFund) {
+      try {
+        payload = await loadFund(source, code);
+      } catch (_) {
+        payload = null;
+      }
     }
     const name = payload
       ? displayName(payload.detail.info && payload.detail.info.name)
       : code;
+    const back = hasFund
+      ? `<a class="back-link" href="#/fund/${encodeURIComponent(source)}/${encodeURIComponent(code)}">${materialIcon('arrow_back', 'btn-icon')}返回基金详情</a>`
+      : `<a class="back-link" href="#/home">${materialIcon('arrow_back', 'btn-icon')}返回首页</a>`;
     const head = `<div class="page-head detail-page-head">
       <div>
-        <a class="back-link" href="#/fund/${encodeURIComponent(source)}/${encodeURIComponent(code)}">${materialIcon('arrow_back', 'btn-icon')}返回基金详情</a>
+        ${back}
         <h1 class="page-title">导入交易记录</h1>
-        <p class="page-sub">上传支付宝截图识别，或导入 CSV 交易明细，核对后写入交易记录</p>
+        <p class="page-sub">${STATIC_MODE ? '选择基金后编辑 CSV 交易表格，确认后写入云端持仓' : '上传支付宝截图自动识别基金，或选择基金后直接编辑 CSV 交易表格'}</p>
       </div>
     </div>`;
     let body;
-    if (state.importBusy) {
+    if (STATIC_MODE && !CLOUD_READY) {
+      body = unconfiguredCardHtml();
+    } else if (STATIC_MODE && !state.cloudUser) {
+      body = loginFormHtml('登录后导入交易记录', 'GitHub Pages 使用 Supabase 账号，登录后可导入 CSV');
+    } else if (state.importBusy) {
       body = `<article class="card import-loading">
         <span class="import-icon info"><span class="material-symbols-outlined" aria-hidden="true">document_scanner</span></span>
         <h2>正在识别截图</h2>
@@ -2579,32 +2593,420 @@
     } else if (state.importResult) {
       body = importResultPageHtml(state.importResult, name);
     } else {
-      body = `<div class="import-grid import-options">
-        <article class="card import-empty">
+      const fundOptions = knownImportFunds()
+        .map(
+          (fund) =>
+            `<option value="${esc(fund.code)}" ${fund.code === code ? 'selected' : ''}>${esc(fund.code)} · ${esc(fund.name)}</option>`
+        )
+        .join('');
+      const scopeNote = hasFund
+        ? `<p class="import-note">当前基金：${esc(code)} · ${esc(name)}${STATIC_MODE ? '；导入后写入云端持仓。' : '；识别结果会优先关联这只基金。'}</p>`
+        : '';
+      const screenshotCard = STATIC_MODE
+        ? ''
+        : `<article class="card import-empty">
           <span class="import-icon info"><span class="material-symbols-outlined" aria-hidden="true">screenshot_monitor</span></span>
           <h2>支付宝截图识别</h2>
-          <p>支持支付宝基金交易记录截图（PNG / JPG），OCR 识别后可逐条核对再入库。</p>
+          <p>上传支付宝基金交易记录截图（PNG / JPG），自动识别关联基金和交易明细，核对后入库。</p>
           <button class="btn primary" data-action="import-pick">${materialIcon('upload_file', 'btn-icon')}选择截图</button>
           <input type="file" id="import-file" accept="image/*" hidden>
+          ${scopeNote}
           <p class="import-note">导入依赖可选 OCR 组件；若未安装可改用 CSV 或手动录入。</p>
-        </article>
-
+        </article>`;
+      body = `<div class="import-grid import-options${STATIC_MODE ? ' import-single' : ''}">
+        ${screenshotCard}
         <article class="card import-empty" id="import-csv-card">
           <span class="import-icon info"><span class="material-symbols-outlined" aria-hidden="true">table_rows</span></span>
-          <h2>导入 CSV 交易明细</h2>
-          <p>支持 UTF-8 / GBK 编码的 CSV。列名可用「交易时间、类型、金额」，可选「状态、基金代码」。</p>
+          <h2>编辑 CSV 交易明细</h2>
+          <p>先选择要关联的基金，再进入表格直接填写交易；也可以上传已有 CSV 自动填充。</p>
+          <div class="import-fund-pick">
+            <label class="tx-field"><span>关联基金</span>
+              <select class="select" id="import-csv-fund">
+                <option value="">选择基金…</option>
+                ${fundOptions}
+              </select>
+            </label>
+            <label class="tx-field"><span>或输入基金代码</span>
+              <input class="input" id="import-csv-code" maxlength="6" inputmode="numeric" placeholder="6 位基金代码" value="${esc(code || '')}" autocomplete="off">
+            </label>
+          </div>
           <div class="import-empty-actions">
-            <button class="btn primary" data-action="import-csv-pick">${materialIcon('upload_file', 'btn-icon')}选择 CSV 文件</button>
+            <button class="btn primary" data-action="import-csv-start">${materialIcon('edit_note', 'btn-icon')}下一步：编辑交易表格</button>
             <button class="btn" data-action="import-csv-template">${materialIcon('download', 'btn-icon')}下载模板</button>
           </div>
-          <input type="file" id="import-csv-file" accept=".csv,text/csv" hidden>
-          <p class="import-note">无表头时按「交易时间、类型、金额、状态」顺序读取；类型支持买入/卖出或 buy/sell。</p>
+          ${STATIC_MODE ? '<p class="import-note">云端版只支持 CSV 导入；截图识别请使用本地版。</p>' : ''}
+          <p class="import-note">基金池和持仓里的基金会出现在下拉列表；其他基金直接输入 6 位代码即可。</p>
         </article>
       </div>`;
     }
     root.innerHTML = `${head}${body}`;
     bindImportPage();
     animateViewIn(root);
+  }
+
+  /* ------------------------------------------------------- csv editor page */
+  const CSV_BLANK_ROWS = 4;
+
+  function blankCsvRow() {
+    return { time: '', type: 'buy', amount: '' };
+  }
+
+  function blankCsvRows(count = CSV_BLANK_ROWS) {
+    return Array.from({ length: count }, blankCsvRow);
+  }
+
+  function startCsvImport() {
+    const select = document.getElementById('import-csv-fund');
+    const input = document.getElementById('import-csv-code');
+    const code = ((input && input.value) || (select && select.value) || '').trim();
+    if (!/^\d{6}$/.test(code)) {
+      toast('请选择基金或输入 6 位基金代码', 'error');
+      return;
+    }
+    const fund = knownImportFunds().find((item) => item.code === code);
+    const source = (fund && fund.source) || resolveActiveSource();
+    if (!source) {
+      toast('没有可用的数据源', 'error');
+      return;
+    }
+    state.csvRows = blankCsvRows();
+    state.csvSource = source;
+    state.csvCode = code;
+    state.csvFundName = (fund && fund.name) || code;
+    state.importFileName = '';
+    location.hash = `#/import/csv/${encodeURIComponent(source)}/${encodeURIComponent(code)}`;
+  }
+
+  async function renderCsvEditor(source, code) {
+    if (STATIC_MODE && (!CLOUD_READY || !state.cloudUser)) {
+      location.hash = '#/import';
+      return;
+    }
+    const fresh = state.csvSource !== source || state.csvCode !== code;
+    state.importSource = source;
+    state.importCode = code;
+    state.csvSource = source;
+    state.csvCode = code;
+    if (fresh || !Array.isArray(state.csvRows) || !state.csvRows.length) {
+      state.csvRows = blankCsvRows();
+      state.importFileName = '';
+    }
+    if (fresh || !state.csvFundName || state.csvFundName === code) {
+      const known = knownImportFunds().find((item) => item.code === code);
+      let name = known ? known.name : '';
+      if (!name) {
+        try {
+          const payload = await loadFund(source, code);
+          name = displayName(payload.detail.info && payload.detail.info.name);
+        } catch (_) {
+          name = '';
+        }
+      }
+      state.csvFundName = name || code;
+    }
+    paintCsvEditor();
+    animateViewIn(view());
+  }
+
+  const CSV_FIELDS = ['time', 'type', 'amount'];
+
+  function csvEditorRowsHtml() {
+    return state.csvRows
+      .map((row, index) => {
+        const type = row.type === 'sell' ? 'sell' : 'buy';
+        return `<tr data-csv-row="${index}">
+          <th class="csv-rownum" scope="row">${index + 1}</th>
+          <td><input class="csv-cell" data-csv-field="time" value="${esc(row.time)}" placeholder="2026-01-05 14:30" autocomplete="off" aria-label="第 ${index + 1} 行交易时间"></td>
+          <td><select class="csv-cell csv-type" data-csv-field="type" aria-label="第 ${index + 1} 行交易类型">
+            <option value="buy" ${type === 'buy' ? 'selected' : ''}>买入</option>
+            <option value="sell" ${type === 'sell' ? 'selected' : ''}>卖出</option>
+          </select></td>
+          <td class="num"><input class="csv-cell csv-amount" data-csv-field="amount" inputmode="decimal" value="${esc(row.amount)}" placeholder="0.00" autocomplete="off" aria-label="第 ${index + 1} 行金额"></td>
+          <td class="csv-row-action"><div class="csv-row-action-inner"><button class="csv-row-del" type="button" tabindex="-1" data-action="csv-remove-row" data-index="${index}" title="删除第 ${index + 1} 行" aria-label="删除第 ${index + 1} 行"><svg class="csv-row-x" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div></td>
+        </tr>`;
+      })
+      .join('');
+  }
+
+  function paintCsvEditor() {
+    const root = view();
+    root.classList.add('view-import');
+    const name = state.csvFundName || state.csvCode;
+    const count = state.csvRows.length;
+    root.innerHTML = `<div class="page-head detail-page-head">
+      <div>
+        <a class="back-link" href="#/import">${materialIcon('arrow_back', 'btn-icon')}返回导入方式</a>
+        <h1 class="page-title">编辑交易表格</h1>
+        <p class="page-sub">关联基金：${esc(state.csvCode)}${name && name !== state.csvCode ? ` · ${esc(name)}` : ''}；直接填写交易，确认后写入记录</p>
+      </div>
+    </div>
+    <article class="card csv-editor">
+      <div class="panel-head">
+        <span class="panel-title">交易明细表格</span>
+        <span class="panel-sub">${state.importFileName ? `已从 ${esc(state.importFileName)} 填充` : '可直接编辑，支持从 Excel 粘贴多行'}</span>
+        <span class="panel-actions">
+          <input type="file" id="import-csv-file" accept=".csv,text/csv" hidden>
+          <button class="btn" data-action="import-csv-template">${materialIcon('download', 'btn-icon')}下载模板</button>
+          <button class="btn" data-action="import-csv-pick">${materialIcon('upload_file', 'btn-icon')}上传 CSV 填充</button>
+          <button class="btn" data-action="csv-add-row">${materialIcon('add', 'btn-icon')}添加一行</button>
+        </span>
+      </div>
+      <div class="csv-grid-wrap">
+        <table class="csv-grid">
+          <colgroup>
+            <col class="csv-col-index"><col><col class="csv-col-type"><col class="csv-col-amount"><col class="csv-col-action">
+          </colgroup>
+          <thead><tr>
+            <th class="csv-corner"></th>
+            <th>交易时间</th>
+            <th>类型</th>
+            <th class="num">金额（元）</th>
+            <th></th>
+          </tr></thead>
+          <tbody>${csvEditorRowsHtml()}</tbody>
+        </table>
+      </div>
+      <footer class="import-foot">
+        <span>共 ${int(count)} 行；时间支持「2026-01-05」或「2026-01-05 14:30:00」，Enter 下一行、Tab 下一列，可直接粘贴 Excel 多行</span>
+        <span class="import-foot-actions">
+          <button class="btn" data-action="import-csv-cancel">取消</button>
+          <button class="btn primary" data-action="import-csv-confirm">确认导入</button>
+        </span>
+      </footer>
+    </article>`;
+    bindCsvEditor();
+  }
+
+  function ensureCsvRows(count) {
+    while (state.csvRows.length < count) state.csvRows.push(blankCsvRow());
+  }
+
+  function moveCsvSelection(index, field, create) {
+    if (index < 0) return;
+    if (index >= state.csvRows.length) {
+      if (!create) return;
+      ensureCsvRows(index + 1);
+      paintCsvEditor();
+    }
+    focusCsvCell(index, field);
+  }
+
+  function handleCsvPaste(event, rowIndex, field) {
+    const clipboard = event.clipboardData || window.clipboardData;
+    const text = clipboard && clipboard.getData('text');
+    if (!text || (!text.includes('\t') && !text.includes('\n') && !text.includes(','))) {
+      return;
+    }
+    event.preventDefault();
+    const delimiter = text.includes('\t') ? '\t' : detectCsvDelimiter(text);
+    const blocks = parseCsvRows(text.replace(/\r/g, ''), delimiter);
+    if (!blocks.length) return;
+    // 从 Excel 复制时通常带表头，识别到后跳过。
+    if (blocks.length > 1 && Object.keys(csvHeaderMap(blocks[0])).length >= 2) {
+      blocks.shift();
+    }
+    if (!blocks.length) return;
+    const startColumn = Math.max(0, CSV_FIELDS.indexOf(field));
+    ensureCsvRows(rowIndex + blocks.length);
+    blocks.forEach((cells, offset) => {
+      const row = state.csvRows[rowIndex + offset];
+      if (!row) return;
+      cells.forEach((cell, column) => {
+        const key = CSV_FIELDS[startColumn + column];
+        if (!key) return;
+        const value = String(cell === null || cell === undefined ? '' : cell).trim();
+        if (key === 'type') {
+          row.type = parseCsvType(value) || row.type || 'buy';
+        } else {
+          row[key] = value;
+        }
+      });
+    });
+    const lastRow = Math.min(rowIndex + blocks.length - 1, state.csvRows.length - 1);
+    paintCsvEditor();
+    focusCsvCell(lastRow, field);
+  }
+
+  function bindCsvEditor() {
+    document.querySelectorAll('[data-csv-row]').forEach((row) => {
+      const index = Number(row.dataset.csvRow);
+      row.querySelectorAll('[data-csv-field]').forEach((field) => {
+        const key = field.dataset.csvField;
+        const sync = () => {
+          if (!state.csvRows[index]) return;
+          state.csvRows[index][key] = field.value;
+        };
+        field.addEventListener('input', sync);
+        field.addEventListener('change', sync);
+        field.addEventListener('paste', (event) => handleCsvPaste(event, index, key));
+        field.addEventListener('keydown', (event) => {
+          if (field.tagName === 'SELECT') return;
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            moveCsvSelection(index + 1, key, true);
+          } else if (event.key === 'ArrowDown') {
+            event.preventDefault();
+            moveCsvSelection(index + 1, key, false);
+          } else if (event.key === 'ArrowUp') {
+            event.preventDefault();
+            moveCsvSelection(index - 1, key, false);
+          }
+        });
+      });
+    });
+    const input = document.getElementById('import-csv-file');
+    if (input) {
+      input.addEventListener('change', () => {
+        const file = input.files && input.files[0];
+        if (file) fillCsvEditor(file);
+        input.value = '';
+      });
+    }
+  }
+
+  function downloadImportTemplate() {
+    const input = document.getElementById('import-csv-code');
+    const value = ((input && input.value) || state.csvCode || state.importCode || '').trim();
+    const code = /^\d{6}$/.test(value) ? value : '';
+    const lines = [
+      '交易时间,类型,金额,状态,基金代码',
+      `2026-01-05 14:30:00,买入,1000.00,,${code}`,
+      `2026-02-10 10:00:00,卖出,500.00,,${code}`,
+    ];
+    const blob = new Blob([`\uFEFF${lines.join('\r\n')}\r\n`], {
+      type: 'text/csv;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = code ? `基金交易导入模板_${code}.csv` : '基金交易导入模板.csv';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast('模板已下载，填写后可直接上传', 'success');
+  }
+
+  async function fillCsvEditor(file) {
+    if (!file) return;
+    if (!/\.(csv|txt)$/i.test(file.name)) {
+      toast('请选择 .csv 文件', 'error');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      toast('CSV 文件不能超过 5MB', 'error');
+      return;
+    }
+    try {
+      const text = await readCsvText(file);
+      const parsed = parseCsvTransactions(text);
+      state.csvRows = parsed.records.map((record) => ({
+        time: record.trade_time,
+        type: record.type === 'sell' ? 'sell' : 'buy',
+        amount: String(record.amount),
+      }));
+      state.importFileName = file.name;
+      const foreign = (parsed.codes || []).filter((code) => code !== state.csvCode);
+      if (foreign.length) {
+        toast(`CSV 里的基金代码是 ${foreign.join('、')}，将按当前选择的 ${state.csvCode} 导入`, 'error');
+      } else {
+        toast(
+          `已填充 ${parsed.records.length} 条交易${parsed.warnings.length ? `，跳过 ${parsed.warnings.length} 行` : ''}`,
+          'success'
+        );
+      }
+      paintCsvEditor();
+    } catch (error) {
+      toast(error.message, 'error');
+    }
+  }
+
+  function focusCsvCell(index, field) {
+    const cell = document.querySelector(
+      `[data-csv-row="${index}"] [data-csv-field="${field}"]`
+    );
+    if (!cell) return;
+    cell.focus();
+    if (typeof cell.select === 'function') cell.select();
+  }
+
+  async function confirmCsvEditor() {
+    const code = state.csvCode;
+    if (!/^\d{6}$/.test(code || '')) {
+      toast('关联基金代码无效', 'error');
+      return;
+    }
+    const rows = Array.isArray(state.csvRows) ? state.csvRows : [];
+    const transactions = [];
+    for (let index = 0; index < rows.length; index += 1) {
+      const row = rows[index];
+      const timeText = String(row.time || '').trim();
+      const amountText = String(row.amount || '').trim();
+      if (!timeText && !amountText) continue;
+      const tradeTime = normalizeCsvTime(timeText);
+      if (!tradeTime) {
+        toast(`第 ${index + 1} 行交易时间无法识别`, 'error');
+        focusCsvCell(index, 'time');
+        return;
+      }
+      const amount = parseCsvAmount(amountText);
+      if (!(amount > 0)) {
+        toast(`第 ${index + 1} 行金额无效`, 'error');
+        focusCsvCell(index, 'amount');
+        return;
+      }
+      transactions.push({
+        type: row.type === 'sell' ? 'sell' : 'buy',
+        amount,
+        trade_time: tradeTime,
+        status: 'ok',
+        source: 'csv',
+      });
+    }
+    if (!transactions.length) {
+      toast('请至少填写一条交易', 'error');
+      return;
+    }
+    await submitPortfolioImport(code, transactions);
+  }
+
+  async function submitPortfolioImport(code, transactions) {
+    try {
+      let result;
+      if (STATIC_MODE) {
+        if (!CLOUD_READY) throw new Error('当前站点未配置 Supabase，无法导入云端持仓');
+        const session = await window.FundCloud.getSession();
+        if (!session || !session.user) throw new Error('请先登录云端账号');
+        result = await window.FundCloud.addTransactions(code, transactions);
+      } else {
+        result = await request(API.portfolioTransactions, {
+          method: 'POST',
+          body: JSON.stringify({ code, transactions }),
+        });
+      }
+      toast(
+        `已导入 ${result.saved} 条${result.skipped ? `，跳过重复 ${result.skipped} 条` : ''}`,
+        'success'
+      );
+      state.importResult = null;
+      state.importFileName = '';
+      state.csvRows = [];
+      state.csvSource = '';
+      state.csvCode = '';
+      state.csvFundName = '';
+      state.portfolioCode = code;
+      // 交易写入后持仓已变化：先失效组合缓存，回到详情页时重新计算持仓。
+      state.portfolio = null;
+      state.homeTrend = null;
+      const backToFund = `#/fund/${encodeURIComponent(state.importSource || (state.fund && state.fund.source) || 'eastmoney')}/${encodeURIComponent(code)}`;
+      if (currentRoute().name === 'import') {
+        location.hash = backToFund;
+      } else {
+        await reloadFundView();
+      }
+    } catch (error) {
+      toast(error.message, 'error');
+    }
   }
 
   function importResultPageHtml(result, fundName) {
@@ -2806,27 +3208,16 @@
         input.value = '';
       });
     }
-    const csvInput = document.getElementById('import-csv-file');
-    if (csvInput) {
-      csvInput.addEventListener('change', () => {
-        const file = csvInput.files && csvInput.files[0];
-        if (file) importCsv(file);
-        csvInput.value = '';
+    const csvFund = document.getElementById('import-csv-fund');
+    const csvCodeInput = document.getElementById('import-csv-code');
+    if (csvFund && csvCodeInput) {
+      csvFund.addEventListener('change', () => {
+        if (csvFund.value) csvCodeInput.value = csvFund.value;
       });
-    }
-    const csvCard = document.getElementById('import-csv-card');
-    if (csvCard) {
-      const highlight = (on) => csvCard.classList.toggle('dragover', on);
-      csvCard.addEventListener('dragover', (event) => {
-        event.preventDefault();
-        highlight(true);
-      });
-      csvCard.addEventListener('dragleave', () => highlight(false));
-      csvCard.addEventListener('drop', (event) => {
-        event.preventDefault();
-        highlight(false);
-        const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
-        if (file) importCsv(file);
+      csvCodeInput.addEventListener('input', () => {
+        const code = csvCodeInput.value.trim();
+        const match = knownImportFunds().find((fund) => fund.code === code);
+        csvFund.value = match ? code : '';
       });
     }
     const all = document.getElementById('import-select-all');
@@ -2952,8 +3343,9 @@
       // 当前页面已经知道基金代码，即使名称匹配不上也补进候选，避免还要手动输入。
       const currentCode =
         state.importCode ||
-        (state.fund && state.fund.detail && state.fund.detail.code) ||
-        state.portfolioCode;
+        (currentRoute().name === 'fund' && state.fund && state.fund.detail
+          ? state.fund.detail.code
+          : '');
       if (payload && currentCode) {
         const known = allFunds().find((fund) => fund.code === currentCode);
         const currentName =
@@ -3172,14 +3564,12 @@
     if (records.length > 1000) {
       throw new Error('单次最多导入 1000 条交易，请拆分 CSV 后导入');
     }
-    if (codes.size > 1) {
-      throw new Error(`CSV 包含多个基金代码（${[...codes].join('、')}），请按单只基金拆分后导入`);
-    }
     return {
       records,
       warnings,
       ignored,
       code: codes.size === 1 ? [...codes][0] : '',
+      codes: [...codes],
     };
   }
 
@@ -3194,78 +3584,6 @@
       }
     }
     return text.replace(/^\uFEFF/, '');
-  }
-
-  function downloadImportTemplate() {
-    const lines = [
-      '交易时间,类型,金额,状态',
-      '2026-01-05 14:30:00,买入,1000.00,',
-      '2026-02-10 10:00:00,卖出,500.00,',
-      '2026-03-02,买入,800.00,',
-    ];
-    const blob = new Blob([`\uFEFF${lines.join('\r\n')}\r\n`], {
-      type: 'text/csv;charset=utf-8',
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = '基金交易导入模板.csv';
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
-
-  async function importCsv(file) {
-    if (!file) return;
-    if (!/\.(csv|txt)$/i.test(file.name)) {
-      toast('请选择 .csv 文件', 'error');
-      return;
-    }
-    if (file.size > 5 * 1024 * 1024) {
-      toast('CSV 文件不能超过 5MB', 'error');
-      return;
-    }
-    try {
-      const text = await readCsvText(file);
-      const parsed = parseCsvTransactions(text);
-      const known = uniqueCodes();
-      const nameByCode = new Map(known.map((item) => [item.code, item.name]));
-      const currentName =
-        state.fund && state.fund.detail && state.fund.detail.info
-          ? displayName(state.fund.detail.info.name)
-          : '';
-      if (state.importCode) {
-        nameByCode.set(state.importCode, nameByCode.get(state.importCode) || currentName || state.importCode);
-      }
-      const csvCode = parsed.code || state.importCode || '';
-      if (csvCode) {
-        nameByCode.set(csvCode, nameByCode.get(csvCode) || currentName || csvCode);
-      }
-      const candidates = [];
-      if (csvCode) candidates.push({ code: csvCode, name: nameByCode.get(csvCode) || csvCode });
-      for (const item of known) {
-        if (item.code !== csvCode) candidates.push(item);
-      }
-      state.importFileName = file.name;
-      state.importResult = {
-        origin: 'csv',
-        code: parsed.code,
-        records: parsed.records,
-        ignored: parsed.ignored,
-        warnings: parsed.warnings,
-        candidates,
-        detected_name: csvCode ? nameByCode.get(csvCode) : 'CSV 导入',
-      };
-      toast(
-        `已解析 ${parsed.records.length} 条交易${parsed.warnings.length ? `，跳过 ${parsed.warnings.length} 行` : ''}`,
-        'success'
-      );
-      if (currentRoute().name === 'import') await renderImportPage(state.importSource, state.importCode);
-      else renderImportPanel();
-    } catch (error) {
-      toast(error.message, 'error');
-    }
   }
 
   async function confirmImport() {
@@ -3313,29 +3631,7 @@
       toast(`转换记录需要填写转入金额（第 ${missingAmount.join('、')} 条）`, 'error');
       return;
     }
-    try {
-      const result = await request(API.portfolioTransactions, {
-        method: 'POST',
-        body: JSON.stringify({ code, transactions }),
-      });
-      toast(
-        `已导入 ${result.saved} 条${result.skipped ? `，跳过重复 ${result.skipped} 条` : ''}`,
-        'success'
-      );
-      state.importResult = null;
-      state.portfolioCode = code;
-      // 交易写入后持仓已变化：先失效组合缓存，回到详情页时重新计算持仓。
-      state.portfolio = null;
-      state.homeTrend = null;
-      const backToFund = `#/fund/${encodeURIComponent(state.importSource || (state.fund && state.fund.source) || 'eastmoney')}/${encodeURIComponent(code)}`;
-      if (currentRoute().name === 'import') {
-        location.hash = backToFund;
-      } else {
-        await reloadFundView();
-      }
-    } catch (error) {
-      toast(error.message, 'error');
-    }
+    await submitPortfolioImport(code, transactions);
   }
 
   async function addManualTransaction(event) {
@@ -4666,7 +4962,7 @@ SUPABASE_ANON_KEY=your-anon-key</pre>
 
   let settingsRenderSeq = 0;
 
-  /* ---------------------------------------------------------- import modal */
+  /* ---------------------------------------------------------- import page */
   function knownImportFunds() {
     const map = new Map();
     for (const fund of allFunds()) {
@@ -4687,60 +4983,12 @@ SUPABASE_ANON_KEY=your-anon-key</pre>
         });
       }
     }
+    for (const code of poolCodes()) {
+      if (!map.has(code)) {
+        map.set(code, { code, name: code, source: resolveActiveSource() });
+      }
+    }
     return [...map.values()].sort((left, right) => left.code.localeCompare(right.code));
-  }
-
-  function openImportDialog() {
-    if (STATIC_MODE) return;
-    const modal = document.getElementById('import-modal');
-    const select = document.getElementById('import-fund-select');
-    const input = document.getElementById('import-fund-code');
-    if (!modal || !select) return;
-    const funds = knownImportFunds();
-    select.innerHTML =
-      '<option value="">选择基金…</option>' +
-      funds
-        .map(
-          (fund) =>
-            `<option value="${esc(fund.code)}" data-source="${esc(fund.source || '')}">${esc(fund.code)} · ${esc(fund.name)}</option>`
-        )
-        .join('');
-    if (input) input.value = '';
-    const here = currentRoute();
-    const current = (here.name === 'fund' && here.parts[2]) || state.portfolioCode || '';
-    if (current && funds.some((fund) => fund.code === current)) select.value = current;
-    modal.hidden = false;
-    document.body.classList.add('modal-open');
-    const dialog = modal.querySelector('.modal-dialog');
-    if (dialog) dialog.focus();
-    if (!select.value && input) input.focus();
-  }
-
-  function closeImportDialog() {
-    const modal = document.getElementById('import-modal');
-    if (!modal || modal.hidden) return;
-    modal.hidden = true;
-    if (!state.settingsOpen) document.body.classList.remove('modal-open');
-  }
-
-  function goImport() {
-    const select = document.getElementById('import-fund-select');
-    const input = document.getElementById('import-fund-code');
-    const code = ((input && input.value) || (select && select.value) || '').trim();
-    if (!/^\d{6}$/.test(code)) {
-      toast('请输入 6 位基金代码或选择基金', 'error');
-      return;
-    }
-    const option = select
-      ? [...select.options].find((item) => item.value === code)
-      : null;
-    const source = (option && option.dataset.source) || resolveActiveSource();
-    if (!source) {
-      toast('没有可用的数据源', 'error');
-      return;
-    }
-    closeImportDialog();
-    location.hash = `#/import/${encodeURIComponent(source)}/${encodeURIComponent(code)}`;
   }
 
   // 切换页签时先等新内容准备好，再一次性替换，避免白屏和弹窗高度抖动。
@@ -4901,13 +5149,39 @@ SUPABASE_ANON_KEY=your-anon-key</pre>
       if (input) input.click();
       return true;
     }
+    if (action === 'import-csv-template') {
+      downloadImportTemplate();
+      return true;
+    }
     if (action === 'import-csv-pick') {
       const input = document.getElementById('import-csv-file');
       if (input) input.click();
       return true;
     }
-    if (action === 'import-csv-template') {
-      downloadImportTemplate();
+    if (action === 'import-csv-start') {
+      startCsvImport();
+      return true;
+    }
+    if (action === 'import-csv-cancel') {
+      location.hash = '#/import';
+      return true;
+    }
+    if (action === 'import-csv-confirm') {
+      confirmCsvEditor();
+      return true;
+    }
+    if (action === 'csv-add-row') {
+      state.csvRows.push(blankCsvRow());
+      paintCsvEditor();
+      return true;
+    }
+    if (action === 'csv-remove-row') {
+      const index = Number(dataset.index);
+      if (Number.isInteger(index) && index >= 0) {
+        state.csvRows.splice(index, 1);
+        if (!state.csvRows.length) state.csvRows.push(blankCsvRow());
+        paintCsvEditor();
+      }
       return true;
     }
     if (action === 'tx-type') {
@@ -4995,7 +5269,10 @@ SUPABASE_ANON_KEY=your-anon-key</pre>
     if (action === 'portfolio-import-cancel') {
       state.importResult = null;
       if (currentRoute().name === 'import') {
-        location.hash = `#/fund/${encodeURIComponent(state.importSource)}/${encodeURIComponent(state.importCode)}`;
+        location.hash =
+          state.importSource && state.importCode
+            ? `#/fund/${encodeURIComponent(state.importSource)}/${encodeURIComponent(state.importCode)}`
+            : '#/import';
       } else {
         renderImportPanel();
       }
@@ -5105,16 +5382,12 @@ SUPABASE_ANON_KEY=your-anon-key</pre>
   function bindEvents() {
     const importBtn = document.getElementById('import-btn');
     if (importBtn) {
-      importBtn.hidden = STATIC_MODE;
-      importBtn.addEventListener('click', openImportDialog);
-    }
-    const importModal = document.getElementById('import-modal');
-    if (importModal) {
-      importModal.addEventListener('click', (event) => {
-        const action = event.target.closest('[data-action]');
-        if (!action) return;
-        if (action.dataset.action === 'import-close') closeImportDialog();
-        else if (action.dataset.action === 'import-go') goImport();
+      importBtn.addEventListener('click', () => {
+        state.importResult = null;
+        state.importBusy = false;
+        state.importFileName = '';
+        if (location.hash === '#/import') route();
+        else location.hash = '#/import';
       });
     }
 
@@ -5178,10 +5451,6 @@ SUPABASE_ANON_KEY=your-anon-key</pre>
     document.getElementById('modal-body').addEventListener('submit', handleFormSubmit);
 
     document.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && !document.getElementById('import-modal').hidden) {
-        closeImportDialog();
-        return;
-      }
       if (event.key === 'Escape' && state.settingsOpen) {
         closeSettings();
         return;
