@@ -1072,7 +1072,7 @@
           <span class="header-sep">·</span>
           <span>最新净值 ${esc(latest || '—')}</span>
           <span class="header-sep">|</span>
-          <span class="header-mono">同步 ${esc(shortTime(lastSync))} · 预期 ${esc(overview.expected_date || '—')}</span>`;
+          <span class="header-mono">${STATIC_MODE ? `静态快照 · 预期 ${esc(overview.expected_date || '—')}` : `同步 ${esc(shortTime(lastSync))} · 预期 ${esc(overview.expected_date || '—')}`}</span>`;
       }
     }
 
@@ -4276,6 +4276,57 @@ SUPABASE_ANON_KEY=your-anon-key</pre>
     } catch (error) {
       if (!beginTabCommit(root, token)) return;
       root.innerHTML = errorBox(error);
+      return;
+    }
+
+    if (STATIC_MODE) {
+      const sources = data.sources || [];
+      const latest = sources
+        .flatMap((source) => source.states || [])
+        .reduce(
+          (acc, item) =>
+            item.latest_date && item.latest_date > acc ? item.latest_date : acc,
+          ''
+        );
+      const sections = sources
+        .map((source) => {
+          if (!source.available) {
+            return `<div class="card panel">
+              <div class="panel-head"><span class="panel-title">${esc(source.label)}</span><span class="panel-sub">暂无数据</span></div>
+              <div class="empty"><p>当前静态快照没有这个数据源的数据。</p></div>
+            </div>`;
+          }
+          const rows = source.states.length
+            ? source.states
+              .map(
+                (item) => `<tr>
+                  <td class="mono muted">${esc(item.code)}</td>
+                  <td>${esc(displayName(item.name))}</td>
+                  <td class="num">${esc(item.latest_date || '—')}</td>
+                  <td class="num">${int(item.row_count)}</td>
+                  <td>${statusPill(item.status)}</td>
+                </tr>`
+              )
+              .join('')
+            : '<tr><td colspan="5" class="muted">暂无数据</td></tr>';
+          return `<div class="card panel">
+            <div class="panel-head">
+              <span class="panel-title">${esc(source.label)}</span>
+              <span class="panel-sub">${int(source.states.length)} 只基金</span>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead><tr><th>代码</th><th>名称</th><th class="num">最新净值日</th><th class="num">条数</th><th>状态</th></tr></thead>
+                <tbody>${rows}</tbody>
+              </table>
+            </div>
+          </div>`;
+        })
+        .join('');
+      if (!beginTabCommit(root, token)) return;
+      root.innerHTML = `<div class="settings-section">
+        <p class="panel-sub">最新数据日 ${esc(latest || '—')} · 预期交易日 ${esc(data.expected_date || '—')}。GitHub Pages 展示构建时的静态快照，不包含实时同步任务与日志。</p>
+      </div>${sections}`;
       return;
     }
 
