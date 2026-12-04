@@ -390,6 +390,7 @@ button { font: inherit; color: inherit; }
     border-color var(--duration) var(--ease), box-shadow var(--duration) var(--ease);
   white-space: nowrap;
 }
+.btn[hidden] { display: none; }
 .btn:hover {
   background: var(--panel-2);
   border-color: var(--line-strong);
@@ -1825,6 +1826,15 @@ button { font: inherit; color: inherit; }
   overflow: hidden;
 }
 .modal-dialog:focus, .modal-dialog:focus-visible { outline: none; }
+.import-dialog { width: min(520px, 100%); }
+.import-dialog .modal-body { gap: 14px; }
+.import-dialog-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 16px 24px;
+  border-top: 1px solid var(--line);
+}
 .modal-head {
   display: flex;
   align-items: flex-start;
@@ -1967,7 +1977,7 @@ body.modal-open { overflow: hidden; }
   .view { padding: 24px 16px; }
   .app-header { padding: 0 16px; }
   .brand-text span { display: none; }
-  .settings-btn { padding: 0; width: 36px; font-size: 0; gap: 0; }
+  .settings-btn, #import-btn { padding: 0; width: 36px; font-size: 0; gap: 0; }
   .page-title, .detail-page-head .page-title { font-size: 28px; line-height: 36px; letter-spacing: -.25px; }
   .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
   .kpi-value { font-size: 18px; line-height: 26px; }

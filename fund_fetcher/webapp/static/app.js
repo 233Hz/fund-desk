@@ -4666,6 +4666,83 @@ SUPABASE_ANON_KEY=your-anon-key</pre>
 
   let settingsRenderSeq = 0;
 
+  /* ---------------------------------------------------------- import modal */
+  function knownImportFunds() {
+    const map = new Map();
+    for (const fund of allFunds()) {
+      if (!map.has(fund.code)) {
+        map.set(fund.code, {
+          code: fund.code,
+          name: displayName(fund.name),
+          source: fund.source,
+        });
+      }
+    }
+    for (const item of (state.portfolio && state.portfolio.items) || []) {
+      if (!map.has(item.code)) {
+        map.set(item.code, {
+          code: item.code,
+          name: displayName(item.name),
+          source: item.source || resolveActiveSource(),
+        });
+      }
+    }
+    return [...map.values()].sort((left, right) => left.code.localeCompare(right.code));
+  }
+
+  function openImportDialog() {
+    if (STATIC_MODE) return;
+    const modal = document.getElementById('import-modal');
+    const select = document.getElementById('import-fund-select');
+    const input = document.getElementById('import-fund-code');
+    if (!modal || !select) return;
+    const funds = knownImportFunds();
+    select.innerHTML =
+      '<option value="">选择基金…</option>' +
+      funds
+        .map(
+          (fund) =>
+            `<option value="${esc(fund.code)}" data-source="${esc(fund.source || '')}">${esc(fund.code)} · ${esc(fund.name)}</option>`
+        )
+        .join('');
+    if (input) input.value = '';
+    const here = currentRoute();
+    const current = (here.name === 'fund' && here.parts[2]) || state.portfolioCode || '';
+    if (current && funds.some((fund) => fund.code === current)) select.value = current;
+    modal.hidden = false;
+    document.body.classList.add('modal-open');
+    const dialog = modal.querySelector('.modal-dialog');
+    if (dialog) dialog.focus();
+    if (!select.value && input) input.focus();
+  }
+
+  function closeImportDialog() {
+    const modal = document.getElementById('import-modal');
+    if (!modal || modal.hidden) return;
+    modal.hidden = true;
+    if (!state.settingsOpen) document.body.classList.remove('modal-open');
+  }
+
+  function goImport() {
+    const select = document.getElementById('import-fund-select');
+    const input = document.getElementById('import-fund-code');
+    const code = ((input && input.value) || (select && select.value) || '').trim();
+    if (!/^\d{6}$/.test(code)) {
+      toast('请输入 6 位基金代码或选择基金', 'error');
+      return;
+    }
+    const option = select
+      ? [...select.options].find((item) => item.value === code)
+      : null;
+    const source = (option && option.dataset.source) || resolveActiveSource();
+    if (!source) {
+      toast('没有可用的数据源', 'error');
+      return;
+    }
+    closeImportDialog();
+    location.hash = `#/import/${encodeURIComponent(source)}/${encodeURIComponent(code)}`;
+  }
+
   // 切换页签时先等新内容准备好，再一次性替换，避免白屏和弹窗高度抖动。
   function beginTabCommit(root, token) {
     if (!root || !state.settingsOpen) return false;
@@ -5026,6 +5103,21 @@ SUPABASE_ANON_KEY=your-anon-key</pre>
   }
 
   function bindEvents() {
+    const importBtn = document.getElementById('import-btn');
+    if (importBtn) {
+      importBtn.hidden = STATIC_MODE;
+      importBtn.addEventListener('click', openImportDialog);
+    }
+    const importModal = document.getElementById('import-modal');
+    if (importModal) {
+      importModal.addEventListener('click', (event) => {
+        const action = event.target.closest('[data-action]');
+        if (!action) return;
+        if (action.dataset.action === 'import-close') closeImportDialog();
+        else if (action.dataset.action === 'import-go') goImport();
+      });
+    }
+
     document.getElementById('refresh-btn').addEventListener('click', async () => {
       state.portfolio = null;
       state.homeTrend = null;
@@ -5086,6 +5178,10 @@ SUPABASE_ANON_KEY=your-anon-key</pre>
     document.getElementById('modal-body').addEventListener('submit', handleFormSubmit);
 
     document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && !document.getElementById('import-modal').hidden) {
+        closeImportDialog();
+        return;
+      }
       if (event.key === 'Escape' && state.settingsOpen) {
         closeSettings();
         return;
