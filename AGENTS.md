@@ -33,7 +33,7 @@
 - Fund codes must be 6-digit strings. Quote them in YAML so `000001` doesn't become integer `1`; the loader tolerates the integer form but rejects invalid lengths.
 - `update_config_funds` / `PUT /api/config/funds` rewrites only the `funds` list, preserves comments and the rest of the file, and leaves one `config.yaml.bak` on first write. Do not regenerate the config wholesale.
 - `SourceStore` creates tables with `CREATE TABLE IF NOT EXISTS` and only tracks `SCHEMA_VERSION`; there is no migration code. Changing the schema requires adding a migration/version bump, and an existing DB with a higher `user_version` is rejected.
-- Web writes are limited to: changing the fund pool, starting/cancelling sync, and deleting data. Sync runs in a background thread and only one job may run at a time; `/api/sync` returns 409 while busy.
+- Web writes are limited to: changing the fund pool, starting/cancelling sync, deleting data, editing portfolio transactions, and (when logged in) syncing local portfolio/config to Supabase. Sync runs in a background thread and only one job may run at a time; `/api/sync` returns 409 while busy.
 
 ## Testing and web
 
@@ -42,6 +42,6 @@
 - `fund_fetcher/ocr.py` imports Pillow at module load, so the web app and OCR parser tests need Pillow even when PaddleOCR is not installed.
 - The frontend is a single vanilla-JS app (`webapp/static/app.js`) with vendored ECharts and Supabase JS; there is no npm build or bundler.
 - Static mode is selected by `window.FUND_STATIC` (injected by `static_export.py`). It uses relative `api/*.json` paths and Supabase Auth login for portfolio; users are created by an admin, and registration is not exposed. Local Flask mode keeps `/api/*` and SQLite portfolio.
-- `supabase/migrations/20261202000000_portfolio.sql` owns the production portfolio schema/RLS; it has been applied to the `apps-db` project. Never put `SUPABASE_SERVICE_ROLE_KEY` in frontend/static files; only `SUPABASE_URL` and `SUPABASE_ANON_KEY` are public.
+- `supabase/migrations/20261202000000_portfolio.sql` owns the production portfolio schema/RLS; it has been applied to the `apps-db` project. `supabase/migrations/20261204000000_user_settings.sql` owns the cloud fund-pool config (`user_settings`) and is also applied there. Never put `SUPABASE_SERVICE_ROLE_KEY` in frontend/static files; only `SUPABASE_URL` and `SUPABASE_ANON_KEY` are public. Local web reads `.env` for the public keys.
 - `static-export` must not export `data/portfolio.db` or any personal holdings. CI builds the public site only; portfolio data lives in Supabase.
 - `seed/*.db` are committed market-data snapshots (no portfolio) and are the fallback when the Actions cache is cold. Refresh them locally with `python scripts/export_seed_dbs.py --out seed` after a full sync; do not add `portfolio.db` or WAL files to `seed/`.

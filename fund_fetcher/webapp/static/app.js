@@ -37,6 +37,7 @@
     portfolio: '/api/portfolio',
     portfolioDetail: (c) => `/api/portfolio/${encodeURIComponent(c)}`,
     portfolioImport: '/api/portfolio/import',
+    convertAmount: '/api/portfolio/convert-amount',
     portfolioTransactions: '/api/portfolio/transactions',
     portfolioTx: (id) => `/api/portfolio/transaction/${encodeURIComponent(id)}`,
     portfolioClear: (c) => `/api/portfolio/${encodeURIComponent(c)}`,
@@ -68,6 +69,11 @@
   const MOTION_ENABLED = MOTION_OVERRIDE === null ? !REDUCED_MOTION : MOTION_OVERRIDE;
   const CHART_ANIMATION = MOTION_ENABLED ? 240 : 0;
   const GSAP = window.gsap || null;
+  const CLOUD_READY = Boolean(
+    window.FundCloud &&
+      window.FundCloud.isConfigured &&
+      window.FundCloud.isConfigured()
+  );
   const ANIMATE = Boolean(GSAP) && MOTION_ENABLED;
   let viewAnimCtx = null;
   let modalAnimTl = null;
@@ -203,6 +209,8 @@
     manifest: null,
     navCache: new Map(),
     authEmail: '',
+    cloudUser: null,
+    cloudFunds: null,
     homeFilter: 'all',
     homeQuery: '',
     homeSort: 'holding',
@@ -390,6 +398,7 @@
       accent: read('--accent', '#3b82f6'),
       up: read('--up', '#dc2626'),
       down: read('--down', '#059669'),
+      warning: read('--color-warning', '#d97706'),
     };
   }
 
@@ -498,22 +507,28 @@
   /* ------------------------------------------------------------ boot */
   async function boot() {
     bindEvents();
-    if (STATIC_MODE) {
-      if (window.FundCloud && window.FundCloud.isConfigured()) {
-        try {
-          const session = await window.FundCloud.getSession();
-          state.authEmail = (session && session.user && session.user.email) || '';
-        } catch (_) {
-          /* 没有会话不阻塞公开数据加载 */
-        }
-        window.FundCloud.onAuthChange((_event, session) => {
-          state.authEmail = (session && session.user && session.user.email) || '';
-          state.portfolio = null;
-          renderHeader();
-          if (currentRoute().name === 'fund') route();
-          else if (currentRoute().name === 'portfolio') route();
-        });
+    if (CLOUD_READY) {
+      try {
+        const session = await window.FundCloud.getSession();
+        state.cloudUser = session && session.user ? session.user : null;
+        state.authEmail = (session && session.user && session.user.email) || '';
+      } catch (_) {
+        /* 没有会话不阻塞公开数据加载 */
       }
+      window.FundCloud.onAuthChange((_event, session) => {
+        state.cloudUser = session && session.user ? session.user : null;
+        state.authEmail = (session && session.user && session.user.email) || '';
+        renderHeader();
+        if (STATIC_MODE) {
+          state.portfolio = null;
+          state.homeTrend = null;
+          if (currentRoute().name === 'fund' || currentRoute().name === 'portfolio') {
+            route();
+          }
+        } else if (state.settingsOpen && state.settingsTab === 'account') {
+          renderSettingsTab();
+        }
+      });
     }
     try {
       const settings = await api(API.settings);
@@ -865,6 +880,18 @@
       (left, right) =>
         (right.holdings.market_value || 0) - (left.holdings.market_value || 0)
     );
+    try {
+      const settings = await window.FundCloud.getSettings();
+      if (settings && Array.isArray(settings.funds)) {
+        const funds = settings.funds.filter((code) => /^\d{6}$/.test(String(code)));
+        if (funds.length) {
+          state.cloudFunds = funds;
+          if (state.overview) state.overview.pool = funds.slice();
+        }
+      }
+    } catch (_) {
+      /* 云端配置表未创建时不影响持仓加载 */
+    }
     return {
       items,
       transactions: txMap,
@@ -1047,13 +1074,21 @@
 
     const account = document.getElementById('account-slot');
     if (account) {
+      const email = (state.cloudUser && state.cloudUser.email) || state.authEmail || '';
       if (STATIC_MODE) {
-        if (state.authEmail) {
-          account.innerHTML = `<span class="account-mail" title="${esc(state.authEmail)}">${esc(state.authEmail)}</span>
+        if (email) {
+          account.innerHTML = `<span class="account-mail" title="${esc(email)}">${esc(email)}</span>
             <button class="link-btn" data-action="logout">退出</button>`;
         } else {
           account.innerHTML = '<span class="account-mail auth-badge"><span class="status-dot off"></span>未登录</span>';
         }
+      } else if (email) {
+        account.innerHTML = `<button class="link-btn account-mail" data-action="open-cloud" title="${esc(email)}">${esc(email)}</button>
+          <button class="link-btn" data-action="open-cloud">云同步</button>
+          <button class="link-btn" data-action="logout">退出</button>`;
+      } else if (CLOUD_READY) {
+        account.innerHTML = '<span class="account-mail mode-badge">本地模式</span>' +
+          '<button class="btn btn-sm" data-action="open-cloud">登录云端</button>';
       } else {
         account.innerHTML = '<span class="account-mail mode-badge">本地模式</span>';
       }
@@ -2013,6 +2048,15 @@
       (max, row) => Math.max(max, Number(row[state.mode === 'acc' ? 2 : 1]) || 0),
       0
     );
+    const costNav = holdingCostNav();
+    const showCost = costNav > 0 && !(state.mode === 'acc' && accDiffers);
+    const rangeValues = chartRows
+      .map((row) => Number(row[state.mode === 'acc' ? 2 : 1]))
+      .filter((value) => Number.isFinite(value) && value > 0);
+    const rangeLow = rangeValues.length ? Math.min(...rangeValues) : 0;
+    const rangeHigh = rangeValues.length ? Math.max(...rangeValues) : 0;
+    const costOutOfRange =
+      showCost && rangeValues.length > 0 && (costNav < rangeLow * 0.98 || costNav > rangeHigh * 1.02);
 
     // 宽屏时净值卡放到右侧栏顶部，窄屏时仍留在基金信息卡内。
     const latestCard = (extraClass) => `<article class="card latest-box ${extraClass}">
@@ -2024,6 +2068,12 @@
       <div class="date">净值日期 ${esc(latest.date || '—')}</div>
     </article>`;
 
+    const canManual = Boolean(
+      state.fundHolding &&
+        !state.fundHolding.needsLogin &&
+        !state.fundHolding.cloudMissing
+    );
+
     view().innerHTML = `
       <div class="page-head detail-page-head">
         <div>
@@ -2032,8 +2082,9 @@
           <p class="page-sub">${esc(label)} (${esc(source)}) · ${esc(detail.code)}</p>
         </div>
         <div class="form-row">
-          ${STATIC_MODE ? '' : `<button class="btn danger" data-action="delete-source" data-source="${esc(source)}" data-code="${esc(detail.code)}">${materialIcon('delete', 'btn-icon')}删除本源数据</button>`}
+          ${canManual ? `<button class="btn primary" data-action="portfolio-manual">${materialIcon('edit_note', 'btn-icon')}手动录入</button>` : ''}
           <button class="btn" data-action="open-compare" data-code="${esc(detail.code)}">${materialIcon('compare_arrows', 'btn-icon')}数据源对比</button>
+          ${STATIC_MODE ? '' : `<button class="btn danger" data-action="delete-source" data-source="${esc(source)}" data-code="${esc(detail.code)}">${materialIcon('delete', 'btn-icon')}删除本源数据</button>`}
         </div>
       </div>
 
@@ -2077,7 +2128,10 @@
             </div>
             <div class="chart-meta">
               <span>${state.mode === 'acc' ? '累计净值 (元)' : '单位净值 (元)'}</span>
-              <span>区间最高 <b>${num(chartMax, 4)}</b></span>
+              <span class="chart-meta-right">
+                ${showCost ? `<span class="cost-legend"><i></i>持仓成本 <b>${num(costNav, 4)}</b>${costOutOfRange ? '<span class="cost-out">区间外</span>' : ''}</span>` : ''}
+                <span>区间最高 <b>${num(chartMax, 4)}</b></span>
+              </span>
             </div>
             <div id="nav-chart" class="chart"></div>
           </article>
@@ -2106,7 +2160,6 @@
     drawNavChart();
     paintTable();
     bindPortfolioEvents();
-    if (!STATIC_MODE) renderImportPanel();
   }
 
   function loginFormHtml(title, sub, options = {}) {
@@ -2161,11 +2214,7 @@
       return `<div class="card panel"><div class="empty"><h3>持仓功能尚未配置</h3><p>GitHub Pages 构建时未提供 SUPABASE_URL / SUPABASE_ANON_KEY。</p></div></div>`;
     }
     if (!holding.held) {
-      return `${portfolioEmptyHoldingHtml(detail, source)}
-        <div class="card panel">
-          <div class="panel-head"><span class="panel-title">基金档案</span></div>
-          <div class="info-grid two">${fundInfoItems(detail)}</div>
-        </div>`;
+      return portfolioEmptyHoldingHtml(detail, source);
     }
 
     const data = holding.detail;
@@ -2185,7 +2234,7 @@
 
     const rows = (data.transactions || [])
       .map(
-        (tx) => `<div class="tx-row">
+        (tx) => `<div class="tx-row" data-tx-id="${esc(tx.id)}">
           <div class="tx-main">
             <span class="pill type-${tx.type}">${tx.type === 'buy' ? '买入' : '卖出'}</span>
             <b class="tx-amount">${money(tx.amount)}</b>
@@ -2193,7 +2242,10 @@
           </div>
           <div class="tx-sub">
             <span>确认净值 ${tx.nav ? num(tx.nav, 4) : '—'}${tx.nav_date ? ` (${esc(tx.nav_date)})` : ''} · ${tx.shares ? `${money(Math.abs(tx.shares))} 份` : '份额 —'}</span>
-            <button class="link-btn danger-text" data-action="portfolio-tx-delete" data-id="${esc(tx.id)}">删除</button>
+            <span class="tx-actions">
+              <button class="link-btn" data-action="portfolio-tx-edit" data-id="${esc(tx.id)}">编辑</button>
+              <button class="link-btn danger-text" data-action="portfolio-tx-delete" data-id="${esc(tx.id)}">删除</button>
+            </span>
           </div>
         </div>`
       )
@@ -2238,16 +2290,11 @@
         </div>
 
         <div class="asset-actions">
-          ${STATIC_MODE ? '' : `<a class="btn primary asset-primary" href="#/import/${encodeURIComponent(source)}/${encodeURIComponent(detail.code)}">${materialIcon('screenshot_monitor', 'btn-icon')}导入交易记录</a>`}
-          <div class="asset-actions-row">
-            <button class="btn" data-action="portfolio-manual">${materialIcon('add', 'btn-icon')}手动添加</button>
-            <button class="btn danger" data-action="portfolio-clear">${materialIcon('delete_sweep', 'btn-icon')}清空该基金</button>
-          </div>
+          <button class="btn danger" data-action="portfolio-clear">${materialIcon('delete_sweep', 'btn-icon')}清空该基金</button>
         </div>
       </article>
 
       ${noNav ? `<div class="error-box" style="margin-bottom:14px">该基金还没有净值数据，暂时无法完整计算持仓。</div>` : ''}
-      <div id="import-slot"></div>
 
       <article class="card panel" id="manual-card">
         <div class="panel-head">
@@ -2298,14 +2345,7 @@
         </div>
       </div>
       <div class="empty" style="padding:24px">
-        <p>还没有这只基金的交易记录。可以导入交易记录（截图 / CSV）或手动补录一笔。</p>
-      </div>
-      <div id="import-slot"></div>
-      <div class="asset-actions">
-        ${STATIC_MODE ? '' : `<a class="btn primary asset-primary" href="#/import/${encodeURIComponent(source || detail.source || '')}/${encodeURIComponent(detail.code)}">${materialIcon('screenshot_monitor', 'btn-icon')}导入交易记录</a>`}
-        <div class="asset-actions-row">
-          <button class="btn" data-action="portfolio-manual">${materialIcon('add', 'btn-icon')}手动添加</button>
-        </div>
+        <p>还没有这只基金的交易记录。点击页面右上角「手动录入」添加第一笔交易。</p>
       </div>
     </article>
     <article class="card panel" id="manual-card">
@@ -2316,23 +2356,12 @@
     </article>`;
   }
 
-  function fundInfoItems(detail) {
-    const info = detail.info || {};
-    const items = [
-      ['基金代码', detail.code],
-      ['基金类型', info.fund_type || '—'],
-      ['基金经理', info.manager || '—'],
-      ['基金公司', info.company || '—'],
-      ['成立日期', info.found_date || '—'],
-      ['资产规模', info.scale ? `${info.scale} 亿元` : '—'],
-      ['风险等级', info.risk_level ? `R${info.risk_level}` : '—'],
-      ['数据区间', detail.stats && detail.stats.start ? `${detail.stats.start} ~ ${detail.stats.end}` : '—'],
-    ];
-    return items
-      .map(
-        ([key, value]) => `<div class="info-item"><div class="k">${esc(key)}</div><div class="v">${esc(value)}</div></div>`
-      )
-      .join('');
+  function holdingCostNav() {
+    const holding = state.fundHolding;
+    if (!holding || !holding.held) return 0;
+    const holdings = (holding.detail && holding.detail.holdings) || {};
+    const cost = Number(holdings.avg_cost);
+    return Number.isFinite(cost) && cost > 0 ? cost : 0;
   }
 
   function drawNavChart() {
@@ -2352,6 +2381,8 @@
     );
     const useAcc = state.mode === 'acc' && accDiffers;
     const color = tokens.accent;
+    const costNav = holdingCostNav();
+    const showCost = costNav > 0 && !useAcc;
 
     const chart = initChart(container);
     chart.setOption({
@@ -2382,6 +2413,10 @@
               signClass(pct)
             )
           );
+          if (showCost && navValue !== null && navValue !== undefined) {
+            const diff = (Number(navValue) / costNav - 1) * 100;
+            lines.push(line('较持仓成本', signed(diff), signClass(diff)));
+          }
           return lines.join('');
         },
       },
@@ -2404,9 +2439,30 @@
         },
       ],
       series: [
-        useAcc
-          ? lineSeries('累计净值', acc, color, true)
-          : lineSeries('单位净值', nav, color, true),
+        {
+          ...(useAcc ? lineSeries('累计净值', acc, color, true) : lineSeries('单位净值', nav, color, true)),
+          ...(showCost
+            ? {
+              markLine: {
+                symbol: 'none',
+                silent: true,
+                animation: false,
+                lineStyle: { color: tokens.warning, type: [5, 4], width: 1.4 },
+                label: {
+                  position: 'insideEndTop',
+                  distance: 2,
+                  formatter: `持仓成本 ${num(costNav, 4)}`,
+                  color: tokens.warning,
+                  fontSize: 10,
+                  backgroundColor: tokens.panel,
+                  padding: [2, 4],
+                  borderRadius: 3,
+                },
+                data: [{ yAxis: costNav }],
+              },
+            }
+            : {}),
+        },
       ],
     });
   }
@@ -2515,9 +2571,9 @@
         <span class="import-icon info"><span class="material-symbols-outlined" aria-hidden="true">document_scanner</span></span>
         <h2>正在识别截图</h2>
         <p>约需 30–60 秒，请勿关闭页面。正在解析交易类型、金额、时间与基金名称…</p>
-        <div class="import-progress">
-          <div class="import-track"><i style="width:65%"></i></div>
-          <div class="import-progress-row"><span>OCR 引擎解析中</span><span>65%</span></div>
+        <div class="ocr-loading" role="status" aria-live="polite">
+          <span class="spinner" aria-hidden="true"></span>
+          <span>OCR 引擎解析中…</span>
         </div>
       </article>`;
     } else if (state.importResult) {
@@ -2555,10 +2611,10 @@
     const isCsv = result.origin === 'csv';
     const best = (result.candidates && result.candidates[0] && result.candidates[0].code) || '';
     const options = (result.candidates || [])
-      .map(
-        (item, index) =>
-          `<option value="${esc(item.code)}" ${index === 0 ? 'selected' : ''}>${esc(item.code)} · ${esc(item.name)}${!isCsv && index === 0 ? '（高匹配）' : ''}</option>`
-      )
+      .map((item, index) => {
+        const tag = item.current ? '（当前基金）' : !isCsv && index === 0 ? '（高匹配）' : '';
+        return `<option value="${esc(item.code)}" ${index === 0 ? 'selected' : ''}>${esc(item.code)} · ${esc(item.name)}${tag}</option>`;
+      })
       .join('');
     const valid = result.records.length;
     const warnings = (result.warnings || []).filter(Boolean);
@@ -2566,26 +2622,39 @@
       ? `跳过 ${warnings.length} 行：${warnings.slice(0, 3).map((item) => esc(item)).join('；')}${warnings.length > 3 ? '…' : ''}`
       : '';
     const previewRows = result.records
-      .map(
-        (record) => `<div class="preview-row">
-          <span>${record.type === 'buy' ? '买入' : '卖出'} · ${esc(record.trade_time)}</span>
-          <span class="mono">${money(record.amount)}元</span>
-        </div>`
-      )
+      .map((record) => {
+        const label = { buy: '买入', sell: '卖出', convert: '转换' }[record.type] || record.type;
+        const value =
+          record.type === 'convert'
+            ? `${money(record.shares)} 份`
+            : `${money(record.amount)}元`;
+        return `<div class="preview-row">
+          <span>${label} · ${esc(record.trade_time)}</span>
+          <span class="mono">${value}</span>
+        </div>`;
+      })
       .join('');
     const ignoredRow = result.ignored
       ? `<div class="preview-row muted"><span>交易关闭 · 已忽略</span><span>${int(result.ignored)} 笔</span></div>`
       : '';
     const rows = result.records
-      .map(
-        (record, index) => `<tr>
+      .map((record, index) => {
+        const isConvert = record.type === 'convert';
+        const typeCell = isConvert
+          ? '<span class="pill type-convert">转换</span>'
+          : `<span class="pill type-${record.type}">${record.type === 'buy' ? '买入' : '卖出'}</span>`;
+        const amountCell = isConvert
+          ? `<input class="input import-convert-input" data-convert-amount="${index}" inputmode="decimal" placeholder="转入金额"><span class="convert-hint" data-convert-hint="${index}">转出 ${money(record.shares)} 份</span>`
+          : `¥${money(record.amount)}`;
+        return `<tr>
           <td><input type="checkbox" data-import-index="${index}" checked aria-label="选择第 ${index + 1} 条交易"></td>
-          <td><span class="pill type-${record.type}">${record.type === 'buy' ? '买入' : '卖出'}</span></td>
-          <td class="num">¥${money(record.amount)}</td>
+          <td>${typeCell}</td>
+          <td class="num">${amountCell}</td>
           <td class="num">${esc(record.trade_time)}</td>
-        </tr>`
-      )
+        </tr>`;
+      })
       .join('');
+    const hasConvert = result.records.some((record) => record.type === 'convert');
     return `<div class="import-grid">
       <article class="card import-preview">
         <div class="import-head">
@@ -2630,6 +2699,7 @@
           </table>
         </div>
         ${warningText ? `<div class="import-warnings">${warningText}</div>` : ''}
+        ${hasConvert ? '<div class="import-warnings" id="convert-notes">转换记录只显示转出份额，金额请以交易详情为准。</div>' : ''}
         <footer class="import-foot">
           <span id="import-selected-count">已勾选 ${int(valid)} 笔交易准备入库</span>
           <span class="import-foot-actions">
@@ -2650,6 +2720,78 @@
     if (button) button.textContent = `确认导入 (${checked} 笔)`;
     const all = document.getElementById('import-select-all');
     if (all) all.checked = checked === boxes.length && checked > 0;
+  }
+
+  function applyConvertEstimates() {
+    const result = state.importResult;
+    if (!result) return;
+    const notes = document.getElementById('convert-notes');
+    if (notes) notes.textContent = '';
+    const inputs = [...document.querySelectorAll('[data-convert-amount]')];
+    for (const input of inputs) {
+      const index = Number(input.dataset.convertAmount);
+      const record = result.records[index];
+      if (!record || record.type !== 'convert') continue;
+      const hint = document.querySelector(`[data-convert-hint="${index}"]`);
+      let line = null;
+      if (notes) {
+        line = document.createElement('div');
+        line.className = 'convert-note';
+        line.dataset.noteIndex = String(index);
+        notes.appendChild(line);
+      }
+      const fill = (estimate) => {
+        const gross = Number(estimate.amount) || 0;
+        if (hint) {
+          hint.textContent = `转出 ${money(record.shares)} 份`;
+        }
+        if (!line) return;
+        if (estimate.same_company) {
+          if (!input.value) input.value = gross.toFixed(2);
+          line.textContent = `转换：转出 ${money(record.shares)} 份，同公司普通转换，已按 ${estimate.code} 的 ${estimate.nav_date} 净值 ${num(estimate.nav)} 估算为 ${money(gross)} 元，可修改。`;
+          line.title = `${estimate.name}（${estimate.code}）`;
+          return;
+        }
+        line.textContent = `转换：转出 ${money(record.shares)} 份，转出金额约 ${money(gross)} 元（${estimate.code} ${estimate.nav_date} 净值 ${num(estimate.nav)}）。跨公司超级转换会多退少补，请按交易详情里的「转入金额」填写`;
+        line.title = `${estimate.name}（${estimate.code}）`;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'link-btn';
+        button.textContent = `按转出金额 ${money(gross)} 填入`;
+        button.addEventListener('click', () => {
+          input.value = gross.toFixed(2);
+        });
+        line.appendChild(document.createTextNode(' '));
+        line.appendChild(button);
+      };
+      if (record.estimate) {
+        fill(record.estimate);
+        continue;
+      }
+      if (record.estimateState === 'loading') continue;
+      record.estimateState = 'loading';
+      request(API.convertAmount, {
+        method: 'POST',
+        body: JSON.stringify({
+          source_name: record.source_name,
+          shares: record.shares,
+          trade_time: record.trade_time,
+          target_code: (document.getElementById('import-code') || {}).value || '',
+        }),
+      })
+        .then((estimate) => {
+          record.estimate = estimate;
+          record.estimateState = 'done';
+          fill(estimate);
+        })
+        .catch((error) => {
+          record.estimateState = 'failed';
+          if (hint) hint.textContent = `转出 ${money(record.shares)} 份`;
+          if (line) {
+            line.textContent = `转换：转出 ${money(record.shares)} 份，自动估算失败：${error.message}，请按交易详情里的「转入金额」填写。`;
+          }
+        });
+    }
   }
 
   function bindImportPage() {
@@ -2707,6 +2849,7 @@
       });
     }
     updateImportSelection();
+    applyConvertEstimates();
   }
 
   function renderImportPanel() {
@@ -2719,8 +2862,9 @@
             <span class="panel-title">正在识别截图</span>
             <span class="panel-sub">约需 30–60 秒，请勿关闭页面</span>
           </div>
-          <div class="progress" style="margin:4px 18px 14px">
-            <div class="progress-bar" style="width:55%"></div>
+          <div class="panel-body ocr-loading" role="status" aria-live="polite">
+            <span class="spinner" aria-hidden="true"></span>
+            <span>OCR 引擎解析中…</span>
           </div>
         </div>`;
       return;
@@ -2737,15 +2881,23 @@
       .map((item) => `<option value="${esc(item.code)}">${esc(item.code)} ${esc(item.name)}</option>`)
       .join('');
     const rows = result.records
-      .map(
-        (record, index) => `<tr>
+      .map((record, index) => {
+        const isConvert = record.type === 'convert';
+        const typeCell = isConvert
+          ? '<span class="pill type-convert">转换</span>'
+          : `<span class="pill type-${record.type}">${record.type === 'buy' ? '买入' : '卖出'}</span>`;
+        const amountCell = isConvert
+          ? `<input class="input import-convert-input" data-convert-amount="${index}" inputmode="decimal" placeholder="转入金额"><span class="convert-hint" data-convert-hint="${index}">转出 ${money(record.shares)} 份</span>`
+          : money(record.amount);
+        return `<tr>
           <td><input type="checkbox" data-import-index="${index}" checked></td>
-          <td>${record.type === 'buy' ? '买入' : '卖出'}</td>
-          <td class="num">${money(record.amount)}</td>
+          <td>${typeCell}</td>
+          <td class="num">${amountCell}</td>
           <td class="num">${esc(record.trade_time)}</td>
-        </tr>`
-      )
+        </tr>`;
+      })
       .join('');
+    const hasConvert = result.records.some((record) => record.type === 'convert');
     slot.innerHTML = `
       <div class="card panel">
         <div class="panel-head">
@@ -2765,6 +2917,7 @@
             <tbody>${rows}</tbody>
           </table>
         </div>
+        ${hasConvert ? '<div class="import-warnings" id="convert-notes">转换记录只显示转出份额，金额请以交易详情为准。</div>' : ''}
         <div class="pagination">
           <span>交易关闭的记录已自动忽略</span>
           <span class="pages">
@@ -2773,6 +2926,7 @@
           </span>
         </div>
       </div>`;
+    applyConvertEstimates();
   }
 
   async function importScreenshot(file) {
@@ -2794,6 +2948,27 @@
       }
       if (!response.ok) {
         throw new Error((payload && payload.error) || `识别失败（HTTP ${response.status}）`);
+      }
+      // 当前页面已经知道基金代码，即使名称匹配不上也补进候选，避免还要手动输入。
+      const currentCode =
+        state.importCode ||
+        (state.fund && state.fund.detail && state.fund.detail.code) ||
+        state.portfolioCode;
+      if (payload && currentCode) {
+        const known = allFunds().find((fund) => fund.code === currentCode);
+        const currentName =
+          (known && known.name ? displayName(known.name) : '') ||
+          (state.fund && state.fund.detail && state.fund.detail.info
+            ? displayName(state.fund.detail.info.name)
+            : '') ||
+          payload.detected_name ||
+          currentCode;
+        const candidates = payload.candidates || [];
+        if (!candidates.some((item) => item.code === currentCode)) {
+          const current = { code: currentCode, name: currentName, current: true };
+          // 识别出候选时放在后面，避免覆盖 OCR 匹配到的基金；没有候选时作为兜底。
+          payload.candidates = candidates.length ? [...candidates, current] : [current];
+        }
       }
       state.importResult = payload;
       toast(`识别到 ${payload.records.length} 条记录`, 'success');
@@ -3101,26 +3276,47 @@
       return;
     }
     const checks = [...document.querySelectorAll('[data-import-index]:checked')];
-    const records = checks
-      .map((element) => state.importResult.records[Number(element.dataset.importIndex)])
-      .filter(Boolean);
-    if (!records.length) {
+    const picked = checks
+      .map((element) => ({
+        index: Number(element.dataset.importIndex),
+        record: state.importResult.records[Number(element.dataset.importIndex)],
+      }))
+      .filter((item) => item.record);
+    if (!picked.length) {
       toast('至少勾选一条记录', 'error');
+      return;
+    }
+    // 转换记录只有转出份额，需要用户补充转入金额，再按买入写入。
+    const missingAmount = [];
+    const transactions = [];
+    for (const { index, record } of picked) {
+      let type = record.type;
+      let amount = record.amount;
+      if (record.type === 'convert') {
+        const field = document.querySelector(`[data-convert-amount="${index}"]`);
+        amount = Number(field && field.value);
+        if (!Number.isFinite(amount) || amount <= 0) {
+          missingAmount.push(index + 1);
+          continue;
+        }
+        type = 'buy';
+      }
+      transactions.push({
+        type,
+        amount,
+        trade_time: record.trade_time,
+        status: record.status,
+        source: record.type === 'convert' ? 'convert' : record.source || 'alipay',
+      });
+    }
+    if (missingAmount.length) {
+      toast(`转换记录需要填写转入金额（第 ${missingAmount.join('、')} 条）`, 'error');
       return;
     }
     try {
       const result = await request(API.portfolioTransactions, {
         method: 'POST',
-        body: JSON.stringify({
-          code,
-          transactions: records.map((record) => ({
-            type: record.type,
-            amount: record.amount,
-            trade_time: record.trade_time,
-            status: record.status,
-            source: record.source || 'alipay',
-          })),
-        }),
+        body: JSON.stringify({ code, transactions }),
       });
       toast(
         `已导入 ${result.saved} 条${result.skipped ? `，跳过重复 ${result.skipped} 条` : ''}`,
@@ -3128,6 +3324,9 @@
       );
       state.importResult = null;
       state.portfolioCode = code;
+      // 交易写入后持仓已变化：先失效组合缓存，回到详情页时重新计算持仓。
+      state.portfolio = null;
+      state.homeTrend = null;
       const backToFund = `#/fund/${encodeURIComponent(state.importSource || (state.fund && state.fund.source) || 'eastmoney')}/${encodeURIComponent(code)}`;
       if (currentRoute().name === 'import') {
         location.hash = backToFund;
@@ -3189,6 +3388,88 @@
       if (STATIC_MODE) await window.FundCloud.deleteTransaction(id);
       else await request(API.portfolioTx(id), { method: 'DELETE' });
       toast('已删除', 'success');
+      await reloadFundView();
+    } catch (error) {
+      toast(error.message, 'error');
+    }
+  }
+
+  function beginEditTransaction(id) {
+    const holding = state.fundHolding;
+    const detail = holding && holding.held ? holding.detail : null;
+    const tx =
+      detail && (detail.transactions || []).find((item) => String(item.id) === String(id));
+    if (!tx) return;
+    const row = document.querySelector(`.tx-row[data-tx-id="${id}"]`);
+    if (!row) return;
+    const timeValue = String(tx.trade_time || '').replace(' ', 'T');
+    row.classList.add('editing');
+    row.innerHTML = `
+      <form class="tx-form tx-edit-form">
+        <div class="tx-type-toggle" role="group" aria-label="交易类型">
+          <button type="button" class="${tx.type === 'buy' ? 'active' : ''}" data-tx-edit-type="buy">买入</button>
+          <button type="button" class="${tx.type === 'sell' ? 'active' : ''}" data-tx-edit-type="sell">卖出</button>
+        </div>
+        <input type="hidden" name="type" value="${esc(tx.type)}">
+        <label class="tx-field"><span>金额 (元)</span>
+          <input class="input tx-edit-amount" type="number" min="0" step="0.01" value="${Number(tx.amount).toFixed(2)}">
+        </label>
+        <label class="tx-field"><span>交易时间</span>
+          <input class="input tx-edit-time" type="datetime-local" step="1" value="${esc(timeValue)}">
+        </label>
+        <div class="tx-edit-actions">
+          <button class="btn" type="button" data-action="portfolio-tx-edit-cancel">取消</button>
+          <button class="btn primary" type="submit">保存</button>
+        </div>
+      </form>`;
+    const form = row.querySelector('form');
+    const typeField = form.querySelector('input[name="type"]');
+    form.querySelectorAll('[data-tx-edit-type]').forEach((button) => {
+      button.addEventListener('click', () => {
+        form.querySelectorAll('[data-tx-edit-type]').forEach((item) => {
+          item.classList.toggle('active', item === button);
+        });
+        if (typeField) typeField.value = button.dataset.txEditType;
+      });
+    });
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      saveTransactionEdit(id, form);
+    });
+    const amountInput = form.querySelector('.tx-edit-amount');
+    if (amountInput) amountInput.focus();
+  }
+
+  async function saveTransactionEdit(id, form) {
+    const type = (form.querySelector('input[name="type"]') || {}).value;
+    const amount = Number((form.querySelector('.tx-edit-amount') || {}).value);
+    const rawTime = ((form.querySelector('.tx-edit-time') || {}).value || '').replace('T', ' ');
+    if (type !== 'buy' && type !== 'sell') {
+      toast('请选择交易类型', 'error');
+      return;
+    }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      toast('请输入正确的金额', 'error');
+      return;
+    }
+    if (!rawTime) {
+      toast('请选择交易时间', 'error');
+      return;
+    }
+    try {
+      if (STATIC_MODE) {
+        await window.FundCloud.updateTransaction(id, {
+          type,
+          amount,
+          trade_time: rawTime,
+        });
+      } else {
+        await request(API.portfolioTx(id), {
+          method: 'PUT',
+          body: JSON.stringify({ type, amount, trade_time: rawTime }),
+        });
+      }
+      toast('交易已更新', 'success');
       await reloadFundView();
     } catch (error) {
       toast(error.message, 'error');
@@ -3337,18 +3618,20 @@
     const statsRows = sourceSeries
       .map((item) => {
         const vs = item.vs_baseline;
-        const diff =
-          vs && vs.max_diff_pct !== null && vs.max_diff_pct !== undefined
-            ? `${vs.max_diff_pct.toFixed(3)}% <span class="muted">(${esc(vs.max_diff_date || '')})</span>`
-            : '基准';
+        const hasDiff = vs && vs.max_diff_pct !== null && vs.max_diff_pct !== undefined;
+        const diff = hasDiff
+          ? `<span class="dev-value">${vs.max_diff_pct.toFixed(3)}%</span><span class="dev-date muted">${esc(vs.max_diff_date || '')}</span>`
+          : '<span class="muted">基准</span>';
+        const diffTitle = hasDiff ? `${vs.max_diff_pct.toFixed(3)}% · ${vs.max_diff_date || ''}` : '基准源';
+        const name = displayName(item.name);
         return `<tr>
           <td>${sourcePill(item.source, item.label)}</td>
-          <td>${esc(displayName(item.name))}</td>
+          <td class="name-cell" title="${esc(name)}">${esc(name)}</td>
           <td class="num">${int(item.stats.count)}</td>
           <td class="num">${esc(item.stats.start)}</td>
           <td class="num">${esc(item.stats.end)}</td>
           <td class="num">${num(item.stats.latest_nav)}</td>
-          <td class="num">${diff}</td>
+          <td class="num dev-cell" title="${esc(diffTitle)}">${diff}</td>
         </tr>`;
       })
       .join('');
@@ -3378,7 +3661,7 @@
       <div class="card panel">
         <div class="panel-head"><span class="panel-title">数据源统计</span></div>
         <div class="table-wrap">
-          <table class="data-table">
+          <table class="data-table stats-table">
             <thead><tr><th>数据源</th><th>名称</th><th class="num">记录数</th><th class="num">起始</th><th class="num">最新</th><th class="num">最新净值</th><th class="num">相对基准最大偏差</th></tr></thead>
             <tbody>${statsRows}</tbody>
           </table>
@@ -3467,6 +3750,228 @@
     });
   }
 
+  /* ------------------------------------------------------------- account */
+  async function renderAccountTab(root, token) {
+    if (!CLOUD_READY) {
+      if (!beginTabCommit(root, token)) return;
+      root.innerHTML = `<div class="card panel">
+        <div class="panel-head">
+          <span class="panel-title">账户与云同步</span>
+          <span class="pill status-未同步">未配置 Supabase</span>
+        </div>
+        <div class="panel-body">
+          <p class="hint-line">在项目根目录创建 <code>.env</code>（可参考 <code>.env.example</code>），填写以下两项后重启服务：</p>
+          <pre class="hint-line mono">SUPABASE_URL=https://your-project.supabase.co
+SUPABASE_ANON_KEY=your-anon-key</pre>
+          <p class="hint-line">这里只需要 anon key；service_role key 只用于脚本迁移，不要放到页面或前端。</p>
+        </div>
+      </div>`;
+      return;
+    }
+
+    if (STATIC_MODE) {
+      if (!beginTabCommit(root, token)) return;
+      const email = (state.cloudUser && state.cloudUser.email) || '';
+      root.innerHTML = `<div class="card panel">
+        <div class="panel-head"><span class="panel-title">账户</span><span class="panel-sub">静态版</span></div>
+        <div class="panel-body">
+          <p class="hint-line">${email ? `已登录：${esc(email)}` : '未登录。请在首页的持仓卡片中登录。'}</p>
+          ${email ? '<button class="btn" data-action="logout">退出登录</button>' : ''}
+          <p class="hint-line">静态版的持仓与配置来自 Supabase；本地版可把数据同步到这里。</p>
+        </div>
+      </div>`;
+      return;
+    }
+
+    let localTxs = 0;
+    let localFunds = [];
+    try {
+      const portfolio = await loadPortfolioData();
+      localTxs = [...(portfolio.transactions || new Map()).values()].reduce(
+        (sum, list) => sum + (list ? list.length : 0),
+        0
+      );
+    } catch (_) {
+      /* 本地持仓不可用时只显示 0 */
+    }
+    try {
+      const config = await loadConfig(true);
+      localFunds = (config.funds || []).slice();
+    } catch (_) {
+      localFunds = (state.pool || []).slice();
+    }
+    if (!beginTabCommit(root, token)) return;
+
+    if (!state.cloudUser) {
+      root.innerHTML = `<div class="card panel">
+        <div class="panel-head">
+          <span class="panel-title">登录云端账号</span>
+          <span class="panel-sub">与 GitHub Pages 静态版使用同一账号</span>
+        </div>
+        <div class="panel-body">
+          <form class="auth-form" id="cloud-login-form">
+            <label class="tx-field"><span>邮箱</span>
+              <input class="input" type="email" name="email" autocomplete="username" placeholder="name@example.com" spellcheck="false">
+            </label>
+            <label class="tx-field"><span>密码</span>
+              <input class="input" type="password" name="password" autocomplete="current-password" placeholder="输入登录密码">
+            </label>
+            <div class="auth-error" hidden></div>
+            <button class="btn primary" type="submit">登录</button>
+          </form>
+          <p class="hint-line">登录只用于云端同步；本地 SQLite 数据仍保存在本机，不会自动上传。</p>
+          <p class="hint-line">本地交易 ${int(localTxs)} 笔 · 基金池 ${int(localFunds.length)} 只</p>
+        </div>
+      </div>`;
+      return;
+    }
+
+    const email = state.cloudUser.email || '';
+    root.innerHTML = `<div class="card panel">
+        <div class="panel-head">
+          <span class="panel-title">云端账号</span>
+          <span class="pill status-ok">已登录</span>
+        </div>
+        <div class="panel-body">
+          <div class="info-grid two">
+            <div class="info-item"><div class="k">邮箱</div><div class="v">${esc(email)}</div></div>
+            <div class="info-item"><div class="k">本地数据</div><div class="v">${int(localTxs)} 笔交易 · ${int(localFunds.length)} 只基金池</div></div>
+          </div>
+          <div class="form-row" style="margin-top:12px">
+            <button class="btn" data-action="logout">退出登录</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card panel">
+        <div class="panel-head">
+          <span class="panel-title">同步</span>
+          <span class="panel-sub">本地 ↔ Supabase（与 Pages 同账号）</span>
+        </div>
+        <div class="panel-body">
+          <p class="hint-line">「上传」会以本地交易和基金池覆盖云端；「恢复」会把云端交易合并到本地，并用云端基金池覆盖本地配置。</p>
+          <div class="form-row">
+            <button class="btn primary" data-action="cloud-push">上传本地到云端</button>
+            <button class="btn" data-action="cloud-pull">从云端恢复到本地</button>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  async function cloudPush() {
+    if (!CLOUD_READY || !state.cloudUser) {
+      toast('请先登录云端账号', 'error');
+      return;
+    }
+    try {
+      const portfolio = await loadPortfolioData();
+      const rows = [];
+      for (const [code, list] of (portfolio.transactions || new Map()).entries()) {
+        for (const tx of list || []) {
+          rows.push({
+            code,
+            type: tx.type,
+            amount: Number(tx.amount),
+            trade_time: tx.trade_time,
+            status: tx.status || 'ok',
+            source: tx.source || 'alipay',
+          });
+        }
+      }
+      const config = await loadConfig(true).catch(() => null);
+      const funds = ((config && config.funds) || state.pool || []).slice();
+      if (!rows.length && !funds.length) {
+        toast('本地没有可上传的数据', 'error');
+        return;
+      }
+      if (
+        !window.confirm(
+          `将以本地数据覆盖云端：\n· 交易 ${rows.length} 笔\n· 基金池 ${funds.length} 只\n\n云端现有交易会先删除，确定继续？`
+        )
+      ) {
+        return;
+      }
+      const cleared = await window.FundCloud.clearTransactions();
+      const result = await window.FundCloud.syncTransactions(rows);
+      await window.FundCloud.saveSettings({ funds });
+      toast(
+        `上传完成：${result.saved}/${rows.length} 笔交易，基金池 ${funds.length} 只（云端原有 ${cleared} 笔已替换）`,
+        'success'
+      );
+      await renderSettingsTab();
+    } catch (error) {
+      toast(`上传失败：${error.message}`, 'error');
+    }
+  }
+
+  async function cloudPull() {
+    if (!CLOUD_READY || !state.cloudUser) {
+      toast('请先登录云端账号', 'error');
+      return;
+    }
+    try {
+      const cloud = await window.FundCloud.listTransactions();
+      const settings = await window.FundCloud.getSettings().catch(() => null);
+      const funds = (settings && Array.isArray(settings.funds) ? settings.funds : []).filter(
+        (code) => /^\d{6}$/.test(String(code))
+      );
+      if (!cloud.length && !funds.length) {
+        toast('云端没有可恢复的数据', 'error');
+        return;
+      }
+      if (
+        !window.confirm(
+          `将从云端合并到本地：\n· 交易 ${cloud.length} 笔（重复会自动跳过）\n· 基金池 ${funds.length} 只（覆盖本地基金池）\n\n确定继续？`
+        )
+      ) {
+        return;
+      }
+      const groups = new Map();
+      for (const tx of cloud) {
+        const code = String(tx.code || '');
+        if (!/^\d{6}$/.test(code)) continue;
+        if (!groups.has(code)) groups.set(code, []);
+        groups.get(code).push({
+          type: tx.type,
+          amount: Number(tx.amount),
+          trade_time: window.FundCalc.formatTradeTime(tx.trade_time),
+          status: tx.status || 'ok',
+          source: tx.source || 'alipay',
+        });
+      }
+      let saved = 0;
+      let skipped = 0;
+      for (const [code, list] of groups.entries()) {
+        const result = await request(API.portfolioTransactions, {
+          method: 'POST',
+          body: JSON.stringify({ code, transactions: list }),
+        });
+        saved += Number(result.saved) || 0;
+        skipped += Number(result.skipped) || 0;
+      }
+      let fundNote = '';
+      if (funds.length) {
+        const result = await request(API.configFunds, {
+          method: 'PUT',
+          body: JSON.stringify({ funds }),
+        });
+        state.config = null;
+        state.pool = (result.funds || funds).slice();
+        fundNote = `，基金池 ${state.pool.length} 只`;
+      }
+      state.portfolio = null;
+      state.homeTrend = null;
+      await refreshOverview();
+      toast(
+        `恢复完成：新增 ${saved} 笔${skipped ? `，跳过重复 ${skipped} 笔` : ''}${fundNote}`,
+        'success'
+      );
+      await renderSettingsTab();
+    } catch (error) {
+      toast(`恢复失败：${error.message}`, 'error');
+    }
+  }
+
   /* -------------------------------------------------------------- status */
   async function renderStatusTab(root, token) {
     let data;
@@ -3490,13 +3995,13 @@
           ? source.states
             .map(
               (item) => `<tr>
-                  <td class="num muted">${esc(item.code)}</td>
+                  <td class="mono muted">${esc(item.code)}</td>
                   <td>${esc(displayName(item.name))}</td>
                   <td class="num">${esc(item.latest_date || '—')}</td>
                   <td class="num">${int(item.row_count)}</td>
                   <td>${statusPill(item.status)}</td>
                   <td class="num muted">${esc(shortTime(item.last_sync_at))}</td>
-                  <td class="muted">${esc(item.pending_note || item.last_error || '')}</td>
+                  <td class="muted msg-cell" title="${esc(item.pending_note || item.last_error || '')}">${esc(item.pending_note || item.last_error || '—')}</td>
                 </tr>`
             )
             .join('')
@@ -3508,7 +4013,7 @@
           </div>
           <div class="table-wrap">
             <table class="data-table">
-              <thead><tr><th class="num">代码</th><th>名称</th><th class="num">最新净值日</th><th class="num">条数</th><th>状态</th><th class="num">上次同步</th><th>备注</th></tr></thead>
+              <thead><tr><th>代码</th><th>名称</th><th class="num">最新净值日</th><th class="num">条数</th><th>状态</th><th class="num">上次同步</th><th>备注</th></tr></thead>
               <tbody>${rows}</tbody>
             </table>
           </div>
@@ -3530,12 +4035,12 @@
         .map(
           (log) => `<tr>
               <td>${sourcePill(log.source, log.label)}</td>
-              <td class="num muted">${esc(log.code)}</td>
+              <td class="mono muted">${esc(log.code)}</td>
               <td>${esc(log.mode === 'full' ? '全量' : '增量')}</td>
               <td class="num">${esc(shortTime(log.finished_at))}</td>
               <td class="num">${int(log.fetched)} / ${int(log.inserted)} / ${int(log.updated)}</td>
               <td>${log.status === 'ok' ? '<span class="pill status-ok">成功</span>' : '<span class="pill status-失败">失败</span>'}</td>
-              <td class="muted">${esc(log.message || '')}</td>
+              <td class="muted msg-cell" title="${esc(log.message || '')}">${esc(log.message || '—')}</td>
             </tr>`
         )
         .join('')
@@ -3554,8 +4059,8 @@
       <div class="card panel">
         <div class="panel-head"><span class="panel-title">最近任务日志</span><span class="panel-sub">拉取 / 新增 / 更新</span></div>
         <div class="table-wrap">
-          <table class="data-table">
-            <thead><tr><th>数据源</th><th class="num">代码</th><th>模式</th><th class="num">完成时间</th><th class="num">拉取/新增/更新</th><th>结果</th><th>消息</th></tr></thead>
+          <table class="data-table log-table">
+            <thead><tr><th>数据源</th><th>代码</th><th>模式</th><th class="num">完成时间</th><th class="num">拉取/新增/更新</th><th>结果</th><th>消息</th></tr></thead>
             <tbody>${logRows}</tbody>
           </table>
         </div>
@@ -3600,7 +4105,7 @@
       ? [...byCode.values()]
         .map(
           (item) => `<tr>
-            <td class="num muted">${esc(item.code)}</td>
+            <td class="mono muted">${esc(item.code)}</td>
             <td>${esc(displayName(item.name))}</td>
             <td>${item.entries
               .map(
@@ -3780,14 +4285,13 @@
 
       <div class="card panel">
         <div class="panel-head"><span class="panel-title">运行参数</span><span class="panel-sub">修改请编辑 config.yaml 后重启服务</span></div>
-        <div class="info-grid config-grid">
+        <div class="config-list">
           ${params
-            .map(
-              ([key, value]) => `<div class="info-item">
-                <div class="k">${esc(key)}</div>
-                <div class="v ${key === '配置文件' || key === '数据目录' ? 'mono' : ''}">${esc(value)}</div>
-              </div>`
-            )
+            .map(([key, value]) => {
+              const wide = key === '配置文件' || key === '数据目录';
+              const mono = wide || key === '启用数据源' || key === '单页条数';
+              return `<span class="k">${esc(key)}</span><span class="v${wide ? ' wide' : ''}${mono ? ' mono' : ''}" title="${esc(value)}">${esc(value)}</span>`;
+            })
             .join('')}
         </div>
       </div>
@@ -3799,7 +4303,7 @@
         </div>
         <div class="table-wrap">
           <table class="data-table">
-            <thead><tr><th class="num">代码</th><th>名称</th><th>各源数据</th><th>操作</th></tr></thead>
+            <thead><tr><th>代码</th><th>名称</th><th>各源数据</th><th>操作</th></tr></thead>
             <tbody>${manageRows}</tbody>
           </table>
         </div>
@@ -3997,13 +4501,13 @@
         const meta = sources.find((item) => item.name === task.source);
         return `<tr>
           <td>${sourcePill(task.source, meta ? meta.label : task.source)}</td>
-          <td class="num muted">${esc(task.code)}</td>
+          <td class="mono muted">${esc(task.code)}</td>
           <td><span class="pill ${taskCls[task.status] || 'status-未同步'}">${taskLabel[task.status] || task.status}</span></td>
           <td class="num">${int(task.inserted)}</td>
           <td class="num">${int(task.updated)}</td>
           <td class="num muted">${esc(task.latest_date || '—')}</td>
           <td class="num muted">${task.elapsed ? `${task.elapsed}s` : '—'}</td>
-          <td class="muted">${esc(task.error || '')}</td>
+          <td class="muted msg-cell" title="${esc(task.error || '')}">${esc(task.error || '—')}</td>
         </tr>`;
       })
       .join('');
@@ -4016,12 +4520,12 @@
       </div>
       <div class="progress"><div class="progress-bar" style="width:${pct}%"></div></div>
       <div class="table-wrap">
-        <table class="data-table">
-          <thead><tr><th>数据源</th><th class="num">代码</th><th>状态</th><th class="num">新增</th><th class="num">更新</th><th class="num">最新净值日</th><th class="num">耗时</th><th>消息</th></tr></thead>
+        <table class="data-table job-table">
+          <thead><tr><th>数据源</th><th>代码</th><th>状态</th><th class="num">新增</th><th class="num">更新</th><th class="num">最新净值日</th><th class="num">耗时</th><th>消息</th></tr></thead>
           <tbody>${rows}</tbody>
         </table>
       </div>
-      <div class="note-line">开始于 ${esc(shortTime(job.started_at))}${job.finished_at ? ` · 结束于 ${esc(shortTime(job.finished_at))}` : ''}${job.error ? ` · ${esc(job.error)}` : ''}</div>`;
+      <div class="note-line job-note">开始于 ${esc(shortTime(job.started_at))}${job.finished_at ? ` · 结束于 ${esc(shortTime(job.finished_at))}` : ''}${job.error ? ` · ${esc(job.error)}` : ''}</div>`;
 
     const running = job.status === 'running';
     for (const id of ['sync-start', 'pool-save', 'pool-save-sync', 'pool-add']) {
@@ -4191,6 +4695,7 @@
       if (state.settingsTab === 'pool') await renderPoolTab(body, token);
       else if (state.settingsTab === 'sources') await renderSourcesTab(body, token);
       else if (state.settingsTab === 'compare') await renderCompareTab(body, token);
+      else if (state.settingsTab === 'account') await renderAccountTab(body, token);
       else await renderStatusTab(body, token);
     } catch (error) {
       if (beginTabCommit(body, token)) body.innerHTML = errorBox(error);
@@ -4228,7 +4733,8 @@
       if (!window.FundCloud || !window.FundCloud.isConfigured()) {
         throw new Error('当前站点未配置 Supabase');
       }
-      await window.FundCloud.signIn(email, password);
+      const data = await window.FundCloud.signIn(email, password);
+      state.cloudUser = (data && data.user) || null;
       state.authEmail = email;
       state.portfolio = null;
       state.homeTrend = null;
@@ -4247,15 +4753,61 @@
     }
   }
 
+  async function handleCloudLogin(event) {
+    event.preventDefault();
+    const form = event.target;
+    const emailInput = form.querySelector('[name="email"]');
+    const passwordInput = form.querySelector('[name="password"]');
+    const email = (emailInput && emailInput.value ? emailInput.value : '').trim();
+    const password = (passwordInput && passwordInput.value) || '';
+    const errorNode = form.querySelector('.auth-error');
+    const showError = (message) => {
+      if (!errorNode) return;
+      errorNode.textContent = message || '';
+      errorNode.hidden = !message;
+    };
+    showError('');
+    if (!email || !password) {
+      showError('请输入邮箱和密码');
+      return;
+    }
+    const button = form.querySelector('button[type="submit"]');
+    if (button) button.disabled = true;
+    try {
+      if (!CLOUD_READY) throw new Error('未配置 Supabase');
+      const data = await window.FundCloud.signIn(email, password);
+      state.cloudUser = (data && data.user) || null;
+      state.authEmail = email;
+      renderHeader();
+      toast('登录成功', 'success');
+      await renderSettingsTab();
+    } catch (error) {
+      const raw = (error && error.message) || '';
+      showError(
+        /invalid login credentials|invalid_grant/i.test(raw)
+          ? '邮箱或密码不正确，请重试。'
+          : raw || '登录失败'
+      );
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
   async function handleLogout() {
     if (!window.FundCloud) return;
     try {
       await window.FundCloud.signOut();
+      state.cloudUser = null;
       state.authEmail = '';
-      state.portfolio = null;
-      state.homeTrend = null;
-      renderHeader();
-      await route();
+      if (STATIC_MODE) {
+        state.portfolio = null;
+        state.homeTrend = null;
+        renderHeader();
+        await route();
+      } else {
+        renderHeader();
+        if (state.settingsOpen) await renderSettingsTab();
+      }
     } catch (error) {
       toast(error.message, 'error');
     }
@@ -4313,6 +4865,18 @@
       handleLogout();
       return true;
     }
+    if (action === 'open-cloud') {
+      openSettings('account');
+      return true;
+    }
+    if (action === 'cloud-push') {
+      cloudPush();
+      return true;
+    }
+    if (action === 'cloud-pull') {
+      cloudPull();
+      return true;
+    }
     if (action === 'pool-remove') {
       state.pool = state.pool.filter((code) => code !== dataset.code);
       state.poolDirty = true;
@@ -4335,6 +4899,14 @@
       deletePortfolioTransaction(dataset.id);
       return true;
     }
+    if (action === 'portfolio-tx-edit') {
+      beginEditTransaction(dataset.id);
+      return true;
+    }
+    if (action === 'portfolio-tx-edit-cancel') {
+      paintFund();
+      return true;
+    }
     if (action === 'portfolio-clear') {
       clearPortfolio();
       return true;
@@ -4354,7 +4926,13 @@
     }
     if (action === 'portfolio-manual') {
       const card = document.getElementById('manual-card');
-      if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      if (card) {
+        card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        const input = document.getElementById('tx-amount');
+        if (input) {
+          setTimeout(() => input.focus({ preventScroll: true }), 300);
+        }
+      }
       return true;
     }
     return false;
@@ -4429,6 +5007,10 @@
     }
     if (event.target.id === 'login-form') {
       handleLogin(event);
+      return;
+    }
+    if (event.target.id === 'cloud-login-form') {
+      handleCloudLogin(event);
       return;
     }
     if (event.target.id === 'compare-form') {

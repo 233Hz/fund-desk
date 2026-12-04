@@ -25,12 +25,16 @@ from ..config import (
     CODE_RE,
     AppConfig,
     ConfigError,
+    load_env_file,
     parse_code_list,
     update_config_funds,
 )
 from ..ocr import OcrUnavailable, extract_transactions
+from ..http import HttpClient, HttpError
 from ..portfolio import PortfolioStore, compute_holdings, parse_trade_time
 from ..sources import REGISTRY, available_sources, resolve_source_names
+from ..sources.base import SourceError
+from ..sources.eastmoney import EastmoneySource, normalize_fund_name, pick_fund_candidate
 from ..storage import SourceStore
 from ..utils import expected_latest_trading_date, now_iso, status_label
 from .jobs import JobManager
@@ -70,6 +74,22 @@ class StoreHub:
 def _label(source: str) -> str:
     cls = REGISTRY.get(source)
     return cls.display_name if cls else source
+
+
+def _company_key(name: str | None) -> str:
+    """公司名称归一化，用于判断是否同一家基金公司（普通转换 vs 超级转换）。"""
+    text = str(name or "")
+    for token in (
+        "基金管理股份有限公司",
+        "基金管理有限公司",
+        "基金管理",
+        "基金",
+        "股份有限公司",
+        "有限公司",
+        "股份",
+    ):
+        text = text.replace(token, "")
+    return text.strip()
 
 
 def _fund_rows(store: SourceStore, expected: str) -> list[dict[str, Any]]:
@@ -116,7 +136,22 @@ def _diff_pct(left: str | None, right: str | None) -> Decimal | None:
     return abs(other - base) / base * 100
 
 
+def supabase_public_config() -> dict[str, str] | None:
+    """本地 / 静态站共用的 Supabase 公开配置（只包含 anon key）。"""
+    url = os.environ.get("FUND_SUPABASE_URL") or os.environ.get("SUPABASE_URL")
+    anon_key = os.environ.get("FUND_SUPABASE_ANON_KEY") or os.environ.get(
+        "SUPABASE_ANON_KEY"
+    )
+    if not url or not anon_key:
+        return None
+    return {"url": url.rstrip("/"), "anonKey": anon_key}
+
+
 def create_app(cfg: AppConfig) -> Flask:
+    if cfg.config_path is not None:
+        load_env_file(Path(cfg.config_path).parent / ".env")
+    supabase = supabase_public_config()
+
     app = Flask(__name__)
     app.json.ensure_ascii = False
     app.json.sort_keys = False
@@ -198,10 +233,21 @@ def create_app(cfg: AppConfig) -> Flask:
                 return fund["name"]
         return None
 
+    def fund_company_for(code: str) -> str | None:
+        for name in source_order():
+            store = hub.get(name)
+            if store is None:
+                continue
+            fund = store.get_fund(code)
+            if fund and fund.get("company"):
+                return fund["company"]
+        return None
+
     def match_fund_codes(text: str | None) -> list[dict[str, Any]]:
         target = (text or "").strip()
         if not target:
             return []
+        normalized = normalize_fund_name(target)
         found: dict[str, dict[str, Any]] = {}
         for name in source_order():
             store = hub.get(name)
@@ -209,9 +255,17 @@ def create_app(cfg: AppConfig) -> Flask:
                 continue
             for fund in store.funds():
                 fund_name = fund.get("name") or ""
-                if fund_name and (
-                    fund_name == target or target in fund_name or fund_name in target
-                ):
+                if not fund_name:
+                    continue
+                matched = fund_name == target or target in fund_name or fund_name in target
+                if not matched and len(normalized) >= 4:
+                    candidate = normalize_fund_name(fund_name)
+                    matched = (
+                        candidate == normalized
+                        or normalized in candidate
+                        or candidate in normalized
+                    )
+                if matched:
                     found.setdefault(
                         fund["code"],
                         {"code": fund["code"], "name": fund_name, "source": name},
@@ -233,7 +287,10 @@ def create_app(cfg: AppConfig) -> Flask:
     @app.get("/")
     def index() -> str:
         return render_template(
-            "index.html", version=__version__, asset_version=asset_version()
+            "index.html",
+            version=__version__,
+            asset_version=asset_version(),
+            supabase=supabase,
         )
 
     # -------------------------------------------------------------------- api
@@ -755,6 +812,68 @@ def create_app(cfg: AppConfig) -> Flask:
         result["cancelled"] = ignored
         return jsonify(result)
 
+    @app.post("/api/portfolio/convert-amount")
+    def api_convert_amount() -> Any:
+        """转换记录只有转出份额：找到转出基金并用确认净值估算转入金额。"""
+        payload = request.get_json(silent=True) or {}
+        source_name = str(payload.get("source_name") or "").strip()
+        raw_time = str(payload.get("trade_time") or "").strip()
+        try:
+            shares = float(payload.get("shares"))
+        except (TypeError, ValueError):
+            shares = 0.0
+        if not source_name:
+            abort(400, description="转换记录缺少转出基金名称")
+        if shares <= 0:
+            abort(400, description="转换份额必须大于 0")
+        try:
+            stamp = parse_trade_time(raw_time)
+        except ValueError:
+            abort(400, description="转换交易时间格式错误")
+
+        client = EastmoneySource(HttpClient(cfg.http))
+        try:
+            candidates = client.search_funds(source_name)
+            best = pick_fund_candidate(source_name, candidates)
+            if best is None:
+                abort(404, description=f"未找到转出基金：{source_name}")
+            point = client.nav_on(
+                best["code"],
+                stamp.strftime("%Y-%m-%d"),
+                after_close=stamp.strftime("%H:%M:%S") >= "15:00:00",
+            )
+            if point is None:
+                abort(404, description=f"未获取到 {best['name']} 的确认净值")
+        except (SourceError, HttpError) as exc:
+            abort(502, description=f"转出基金净值获取失败：{exc}")
+        finally:
+            client.http.close()
+
+        target_code = str(payload.get("target_code") or "").strip()
+        target_company = (
+            fund_company_for(target_code) if CODE_RE.match(target_code or "") else None
+        )
+        source_company = best.get("company") or ""
+        same_company = bool(
+            source_company
+            and target_company
+            and _company_key(source_company) == _company_key(target_company)
+        )
+
+        return jsonify(
+            {
+                "code": best["code"],
+                "name": best["name"],
+                "company": source_company,
+                "target_company": target_company,
+                "same_company": same_company,
+                "shares": round(shares, 2),
+                "nav": point.nav,
+                "nav_date": point.date,
+                "amount": round(shares * float(point.nav), 2),
+            }
+        )
+
     @app.post("/api/portfolio/transactions")
     def api_portfolio_add() -> Any:
         payload = request.get_json(silent=True) or {}
@@ -805,6 +924,36 @@ def create_app(cfg: AppConfig) -> Flask:
         return jsonify(
             {"saved": saved, "skipped": skipped, "ignored": ignored, "total": len(raw_items)}
         )
+
+    @app.put("/api/portfolio/transaction/<int:transaction_id>")
+    def api_portfolio_update(transaction_id: int) -> Any:
+        payload = request.get_json(silent=True) or {}
+        kind = str(payload.get("type") or "").lower()
+        if kind not in {"buy", "sell"}:
+            abort(400, description=f"非法交易类型：{payload.get('type')!r}")
+        try:
+            amount = float(payload.get("amount"))
+        except (TypeError, ValueError):
+            abort(400, description="金额格式错误")
+        if amount <= 0:
+            abort(400, description="金额必须大于 0")
+        raw_time = str(payload.get("trade_time") or "").strip()
+        try:
+            stamp = parse_trade_time(raw_time)
+        except ValueError:
+            abort(400, description=f"交易时间格式错误：{raw_time!r}")
+        try:
+            updated = portfolio.update(
+                transaction_id,
+                type=kind,
+                amount=amount,
+                trade_time=stamp.strftime("%Y-%m-%d %H:%M:%S"),
+            )
+        except ValueError as exc:
+            abort(409, description=str(exc))
+        if not updated:
+            abort(404, description="交易记录不存在")
+        return jsonify({"updated": True})
 
     @app.delete("/api/portfolio/transaction/<int:transaction_id>")
     def api_portfolio_delete(transaction_id: int) -> Any:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -9,9 +10,24 @@ import pytest
 from fund_fetcher.config import (
     ConfigError,
     load_config,
+    load_env_file,
     normalize_code,
     parse_code_list,
 )
+
+
+def test_load_env_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "# comment\nFOO=bar\nQUOTED='x y'\nEXISTING=new\n", encoding="utf-8"
+    )
+    monkeypatch.delenv("FOO", raising=False)
+    monkeypatch.delenv("QUOTED", raising=False)
+    monkeypatch.setenv("EXISTING", "keep")
+    load_env_file(env_file)
+    assert os.environ["FOO"] == "bar"
+    assert os.environ["QUOTED"] == "x y"
+    assert os.environ["EXISTING"] == "keep"
 
 
 def test_normalize_leading_zero_int() -> None:

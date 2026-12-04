@@ -18,6 +18,9 @@ site/
 .env.*
 !.env.example
 
+# 基金池写回时的自动备份
+config.yaml.bak
+
 .venv/
 venv/
 

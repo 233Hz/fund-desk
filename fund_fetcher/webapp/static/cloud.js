@@ -107,6 +107,96 @@
     return (data || []).length > 0;
   }
 
+  async function updateTransaction(id, fields) {
+    ensureClient();
+    const calc = global.FundCalc;
+    const patch = {
+      type: fields.type,
+      amount: Number(fields.amount),
+      trade_time: calc.toIso(fields.trade_time),
+    };
+    const { data, error } = await client
+      .from('portfolio_transaction')
+      .update(patch)
+      .eq('id', id)
+      .select('id');
+    if (error) throw error;
+    return (data || []).length > 0;
+  }
+
+  async function clearTransactions() {
+    ensureClient();
+    const { data, error } = await client
+      .from('portfolio_transaction')
+      .delete()
+      .not('id', 'is', null)
+      .select('id');
+    if (error) throw error;
+    return (data || []).length;
+  }
+
+  async function syncTransactions(rows) {
+    ensureClient();
+    const calc = global.FundCalc;
+    const { data: sessionData, error: sessionError } = await client.auth.getSession();
+    if (sessionError) throw sessionError;
+    const user = sessionData.session && sessionData.session.user;
+    if (!user) throw new Error('未登录云端账号');
+    const payload = (rows || []).map((row) => ({
+      user_id: user.id,
+      code: row.code,
+      type: row.type,
+      amount: Number(row.amount),
+      trade_time: calc.toIso(row.trade_time),
+      status: row.status || 'ok',
+      source: row.source || 'alipay',
+    }));
+    let saved = 0;
+    const chunkSize = 500;
+    for (let start = 0; start < payload.length; start += chunkSize) {
+      const chunk = payload.slice(start, start + chunkSize);
+      const { data, error } = await client
+        .from('portfolio_transaction')
+        .upsert(chunk, {
+          onConflict: 'user_id,code,type,amount,trade_time',
+          ignoreDuplicates: true,
+        })
+        .select('id');
+      if (error) throw error;
+      saved += (data || []).length;
+    }
+    return { total: payload.length, saved };
+  }
+
+  async function getSettings() {
+    ensureClient();
+    const { data, error } = await client
+      .from('user_settings')
+      .select('funds, updated_at')
+      .maybeSingle();
+    if (error) throw error;
+    return data || null;
+  }
+
+  async function saveSettings(settings) {
+    ensureClient();
+    const { data: sessionData, error: sessionError } = await client.auth.getSession();
+    if (sessionError) throw sessionError;
+    const user = sessionData.session && sessionData.session.user;
+    if (!user) throw new Error('未登录云端账号');
+    const funds = Array.isArray(settings && settings.funds) ? settings.funds : [];
+    const { error } = await client.from('user_settings').upsert(
+      {
+        user_id: user.id,
+        funds,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'user_id' }
+    );
+    if (error) throw error;
+    return true;
+  }
+
   async function deleteCode(code) {
     ensureClient();
     const { data, error } = await client
@@ -127,6 +217,11 @@
     listTransactions,
     addTransactions,
     deleteTransaction,
+    updateTransaction,
+    clearTransactions,
+    syncTransactions,
+    getSettings,
+    saveSettings,
     deleteCode,
   };
 })(window);

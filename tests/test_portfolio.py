@@ -101,3 +101,32 @@ def test_store_roundtrip(tmp_path: Path) -> None:
         assert len(store.transactions("000001")) == 2
         assert store.delete_code("000001") == 2
         assert store.codes() == []
+
+
+def test_store_update(tmp_path: Path) -> None:
+    with PortfolioStore(tmp_path / "portfolio.db") as store:
+        store.add_transactions("000001", make_transactions())
+        tx = store.transactions("000001")[0]
+        assert (
+            store.update(
+                tx["id"],
+                type="sell",
+                amount=123.0,
+                trade_time="2026-01-03 10:00:00",
+            )
+            is True
+        )
+        updated = next(
+            item for item in store.transactions("000001") if item["id"] == tx["id"]
+        )
+        assert (updated["type"], updated["amount"]) == ("sell", 123.0)
+        assert updated["trade_time"] == "2026-01-03 10:00:00"
+        assert (
+            store.update(
+                9999,
+                type="buy",
+                amount=1.0,
+                trade_time="2026-01-03 10:00:00",
+            )
+            is False
+        )

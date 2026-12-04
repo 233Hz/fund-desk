@@ -48,3 +48,36 @@ def test_cancelled_markers() -> None:
     result = parse_ocr_items(items)
     assert len(result["records"]) == 2
     assert [record["status"] for record in result["records"]] == ["ok", "cancelled"]
+
+
+def test_merged_label_and_switch_record() -> None:
+    # 真实截图里「买入」标签可能和右侧「基金」粘成「买入基」，转换行只显示转出份额。
+    items = [
+        [73, 0, 211, 20, "买入基", 0.93],
+        [203, 0, 817, 20, "基金|华泰柏瑞科技创新混合", 0.99],
+        [941, 0, 1185, 20, "10,000.00元", 1.0],
+        [211, 30, 256, 42, "C", 0.97],
+        [214, 60, 603, 76, "2026-07-23 14:48:56", 1.0],
+        [74, 110, 233, 130, "转换", 1.0],
+        [209, 110, 812, 130, "基金|华夏中证动漫游戏ETF", 0.99],
+        [968, 110, 1185, 130, "7,878.02份", 0.99],
+        [211, 140, 784, 160, "联接C->华泰柏瑞科技创.", 0.96],
+        [214, 170, 592, 186, "2026-05-11 13:39:04", 1.0],
+        [567, 260, 696, 280, "买入", 1.0],
+    ]
+    result = parse_ocr_items(items)
+
+    assert len(result["records"]) == 2
+    buy, switch = result["records"]
+    assert buy["type"] == "buy"
+    assert buy["amount"] == 10000.0
+    assert buy["trade_time"] == "2026-07-23 14:48:56"
+
+    assert switch["type"] == "convert"
+    assert switch["amount"] is None
+    assert switch["shares"] == 7878.02
+    assert switch["source_name"] == "华夏中证动漫游戏ETF联接C"
+    assert switch["target_name"] == "华泰柏瑞科技创"
+    assert switch["needs_amount"] is True
+    assert switch["trade_time"] == "2026-05-11 13:39:04"
+    assert result["detected_name"] == "华泰柏瑞科技创新混合C"

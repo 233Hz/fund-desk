@@ -7,20 +7,22 @@
 
 from __future__ import annotations
 
+import difflib
 import html as html_lib
 import re
 import time
 from dataclasses import replace
-from typing import Any, Iterator
+from typing import Any, Iterator, Sequence
 
 from ..http import HttpError
 from ..models import FundInfo, NavPoint
-from ..utils import clean_text, normalize_date
+from ..utils import add_days, clean_text, normalize_date
 from .base import Source, SourceError, StopPredicate
 
 NAV_URL = "https://api.fund.eastmoney.com/f10/lsjz"
 INFO_URL = "https://fundmobapi.eastmoney.com/FundMNewApi/FundMNNBasicInformation"
 INFO_HTML_URL = "https://fundf10.eastmoney.com/jbgk_{code}.html"
+SEARCH_URL = "https://fundsuggest.eastmoney.com/FundSearch/api/FundSearchAPI.ashx"
 
 _TABLE_RE = re.compile(r'<table class="info w790".*?</table>', re.S)
 _CELL_RE = re.compile(r"<(th|td)[^>]*>(.*?)(?=<(?:th|td|/tr)[^>]*>)", re.S)
@@ -107,6 +109,47 @@ def parse_nav_item(code: str, item: dict[str, Any]) -> NavPoint | None:
         acc_nav=clean_text(item.get("LJJZ")),
         change_pct=clean_text(item.get("JZZZL")),
     )
+
+
+_NAME_NOISE = ("发起式", "基金", "（", "）", "(", ")", " ", "\u3000")
+
+
+def normalize_fund_name(name: str | None) -> str:
+    """基金名称归一化：去掉「发起式」「基金」和空白，便于匹配不同展示名。"""
+    text = str(name or "")
+    for token in _NAME_NOISE:
+        text = text.replace(token, "")
+    return text.upper()
+
+
+def pick_fund_candidate(
+    name: str | None, candidates: Sequence[dict[str, Any]]
+) -> dict[str, Any] | None:
+    """从搜索结果里挑最接近的基金，优先同名（忽略发起式等差异），其次相似度。"""
+    target = normalize_fund_name(name)
+    if not target:
+        return None
+    best: dict[str, Any] | None = None
+    best_score = 0.0
+    for item in candidates:
+        candidate = normalize_fund_name(item.get("name"))
+        if not candidate:
+            continue
+        if candidate == target:
+            return item
+        if target in candidate or candidate in target:
+            score = 0.95
+        else:
+            score = difflib.SequenceMatcher(None, target, candidate).ratio()
+        if (
+            target[-1:] in "ABCDET"
+            and candidate[-1:] in "ABCDET"
+            and target[-1:] != candidate[-1:]
+        ):
+            score -= 0.25
+        if score > best_score:
+            best, best_score = item, score
+    return best if best_score >= 0.6 else None
 
 
 def parse_info_payload(code: str, datas: dict[str, Any]) -> FundInfo:
@@ -216,6 +259,58 @@ class EastmoneySource(Source):
             if total and page * self.page_size >= total:
                 break
             page += 1
+
+    # ---------------------------------------------------------------- search
+    def search_funds(self, keyword: str, limit: int = 10) -> list[dict[str, str]]:
+        """按名称搜索基金代码（转换记录只有转出基金名称时用）。"""
+        payload = self.http.get_json(
+            SEARCH_URL,
+            params={"m": 1, "key": keyword},
+            headers=self._request_headers(),
+        )
+        items = payload.get("Datas") if isinstance(payload, dict) else None
+        results: list[dict[str, str]] = []
+        for item in items or []:
+            if not isinstance(item, dict):
+                continue
+            code = clean_text(item.get("CODE"))
+            name = clean_text(item.get("NAME"))
+            if not code or not name:
+                continue
+            base = item.get("FundBaseInfo") or {}
+            company = clean_text(item.get("JJGS") or base.get("JJGS"))
+            results.append({"code": code, "name": name, "company": company or ""})
+            if len(results) >= limit:
+                break
+        return results
+
+    def nav_on(self, code: str, date: str, *, after_close: bool = False) -> NavPoint | None:
+        """取 date 当日净值；after_close=True 时取下一交易日（15:00 后确认）。"""
+        payload = self._request(
+            code,
+            NAV_URL,
+            params={
+                "fundCode": code,
+                "pageIndex": 1,
+                "pageSize": 30,
+                "startDate": date,
+                "endDate": add_days(date, 14),
+            },
+        )
+        items = (payload.get("Data") or {}).get("LSJZList") or []
+        points = sorted(
+            (
+                point
+                for point in (parse_nav_item(code, item) for item in items)
+                if point is not None
+            ),
+            key=lambda point: point.date,
+        )
+        for point in points:
+            if point.date < date or (after_close and point.date == date):
+                continue
+            return point
+        return points[-1] if points else None
 
     # -------------------------------------------------------------------- info
     def _fetch_info_html(self, code: str) -> FundInfo:

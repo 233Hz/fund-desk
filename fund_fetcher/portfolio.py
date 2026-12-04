@@ -81,6 +81,30 @@ class PortfolioStore:
                     skipped += 1
         return saved, skipped
 
+    def update(
+        self,
+        transaction_id: int,
+        *,
+        type: str,
+        amount: float,
+        trade_time: str,
+        status: str = "ok",
+    ) -> bool:
+        """修改一条交易；与已有交易重复时抛出 ``ValueError``。"""
+        with self._lock, self._conn:
+            try:
+                cursor = self._conn.execute(
+                    """
+                    UPDATE portfolio_transaction
+                       SET type = ?, amount = ?, trade_time = ?, status = ?
+                     WHERE id = ?
+                    """,
+                    (type, float(amount), trade_time, status, int(transaction_id)),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise ValueError("已存在相同的交易记录") from exc
+        return cursor.rowcount > 0
+
     def delete(self, transaction_id: int) -> bool:
         with self._lock, self._conn:
             cursor = self._conn.execute(

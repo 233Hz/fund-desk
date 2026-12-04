@@ -236,7 +236,21 @@ python -m fund_fetcher static-export --out site
 
 本地预览静态站时，也可以临时设置同名环境变量后再执行 `static-export`。`SUPABASE_ANON_KEY` 是公开密钥，真正的数据保护依赖 RLS。
 
-本地 Flask 仍可使用 `data/portfolio.db`。如需把旧数据迁移到 Supabase：
+### 本地登录与云同步
+
+本地 Flask 支持用 Supabase 账号登录（与 Pages 同一账号），把本地交易和基金池同步到云端：
+
+1. 执行 `supabase/migrations/20261204000000_user_settings.sql`（新增 `user_settings` 表，保存基金池）
+2. 在项目根目录创建 `.env`（可复制 `.env.example`），填写 `SUPABASE_URL` 和 `SUPABASE_ANON_KEY`
+3. 重启 `python -m fund_fetcher web`，顶栏会出现「登录云端」
+4. 设置中心 →「账户与云同步」登录后：
+   - **上传本地到云端**：以本地交易和基金池覆盖云端（先删除云端交易，再写入本地数据）
+   - **从云端恢复到本地**：把云端交易合并到本地 SQLite（重复自动跳过），并用云端基金池覆盖 `config.yaml`
+5. 静态版登录后会读取云端基金池，覆盖构建时的基金池列表
+
+本地同步只使用 anon key + 登录用户 JWT，依赖 RLS 隔离；`service_role key` 仍然只用于脚本迁移，不能放进前端。
+
+如需把旧数据一次性迁移到 Supabase，也可以继续使用脚本：
 
 ```bash
 SUPABASE_URL=... \

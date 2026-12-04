@@ -1,6 +1,8 @@
+# -*- coding: utf-8 -*-
 # 可选：截图导入持仓时需要的 OCR 依赖
 # 安装：pip install -r requirements-ocr.txt
 # 体积较大（数百 MB），只做手动录入时不必安装。
+# 若 pip 报 UnicodeDecodeError（旧版 pip 在 GBK 区域设置下读 UTF-8 文件），先执行：python -m pip install --upgrade pip
 paddleocr>=3.0
 paddlepaddle>=3.0
 Pillow>=10.0

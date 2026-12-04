@@ -20,6 +20,7 @@ from PIL import Image
 log = logging.getLogger(__name__)
 
 AMOUNT_RE = re.compile(r"^(\d{1,3}(?:,\d{3})*|\d+)\.(\d{2})(?:元)?$")
+SHARES_RE = re.compile(r"^(\d{1,3}(?:,\d{3})*|\d+)\.(\d{1,2})\s*份$")
 DATETIME_RE = re.compile(r"(\d{4})-(\d{2})-(\d{2})\s*(\d{2}:\d{2}:\d{2})")
 CHUNK_HEIGHT = 1700
 CHUNK_OVERLAP = 120
@@ -132,9 +133,32 @@ def _to_lines(items: Iterable[Sequence[Any]]) -> list[dict[str, Any]]:
 def _clean_name(raw: str) -> str:
     text = re.sub(r"[\d,]+\.\d{2}\s*元?", "", raw)
     text = text.replace("交易关闭", "")
+    text = text.replace("份", "")
     text = text.replace("基金", "").replace("|", "").replace("I", "")
     text = re.sub(r"\s+", "", text)
     return text.strip()
+
+
+def _split_switch_name(raw: str) -> tuple[str | None, str | None]:
+    """转换记录的名称形如「转出基金->转入基金」，转入名称常被省略号截断。"""
+    text = _clean_name(raw)
+    left, sep, right = text.partition("->")
+    if not sep:
+        return None, None
+    source = re.sub(r"[.…·]+$", "", left.strip())
+    target = re.sub(r"[.…·]+$", "", right.strip())
+    return source or None, target or None
+
+
+def _switch_label(text: str) -> str | None:
+    # OCR 可能把左侧标签和右侧「基金」粘在一起（例如「买入基」），按前缀判断更稳。
+    if text.startswith("买入"):
+        return "buy"
+    if text.startswith("卖出"):
+        return "sell"
+    if text.startswith("转换"):
+        return "convert"
+    return None
 
 
 def parse_ocr_items(items: Sequence[Sequence[Any]]) -> dict[str, Any]:
@@ -145,8 +169,11 @@ def parse_ocr_items(items: Sequence[Sequence[Any]]) -> dict[str, Any]:
     for index, line in enumerate(lines):
         for item in line["items"]:
             text = item[4].strip()
-            if text in {"买入", "卖出"} and item[0] < 260:
-                anchors.append((index, "buy" if text == "买入" else "sell"))
+            if item[0] >= 260:
+                continue
+            kind = _switch_label(text)
+            if kind:
+                anchors.append((index, kind))
                 break
 
     records: list[dict[str, Any]] = []
@@ -158,29 +185,52 @@ def parse_ocr_items(items: Sequence[Sequence[Any]]) -> dict[str, Any]:
 
         amount = None
         amount_x = -1.0
+        shares = None
+        shares_x = -1.0
         for line in record_lines:
             for item in line["items"]:
-                match = AMOUNT_RE.match(item[4].strip())
+                text = item[4].strip()
+                match = AMOUNT_RE.match(text)
                 if match and item[0] > amount_x:
                     amount = float(f"{match.group(1).replace(',', '')}.{match.group(2)}")
                     amount_x = item[0]
+                    continue
+                share_match = SHARES_RE.match(text)
+                if share_match and item[0] > shares_x:
+                    shares = float(f"{share_match.group(1).replace(',', '')}.{share_match.group(2)}")
+                    shares_x = item[0]
 
         date_match = DATETIME_RE.search(blob)
+        if kind == "convert":
+            if shares is None or date_match is None:
+                continue
+            name_parts = _record_name_parts(record_lines)
+            source_name, target_name = _split_switch_name("".join(name_parts))
+            name = target_name or source_name
+            if name:
+                names.append(name)
+            records.append(
+                {
+                    "type": "convert",
+                    "amount": None,
+                    "shares": round(shares, 2),
+                    "source_name": source_name,
+                    "target_name": target_name,
+                    "trade_time": _trade_time(date_match),
+                    "status": "cancelled"
+                    if ("交易关闭" in blob or "已撤销" in blob)
+                    else "ok",
+                    "name": name or None,
+                    "needs_amount": True,
+                }
+            )
+            continue
         if amount is None or date_match is None:
             continue
         if "买入" == blob.strip() or "卖出" == blob.strip():
             continue
 
-        name_parts: list[str] = []
-        for line in record_lines:
-            joined = "".join(item[4] for item in line["items"])
-            if "基金" in joined:
-                name_parts.append(re.split(r"基金[|I]?", joined, maxsplit=1)[-1])
-            elif name_parts and not DATETIME_RE.search(joined):
-                name_parts.append(joined)
-            if DATETIME_RE.search(joined):
-                break
-        name = _clean_name("".join(name_parts))
+        name = _clean_name("".join(_record_name_parts(record_lines)))
         if name:
             names.append(name)
 
@@ -188,10 +238,7 @@ def parse_ocr_items(items: Sequence[Sequence[Any]]) -> dict[str, Any]:
             {
                 "type": kind,
                 "amount": amount,
-                "trade_time": (
-                    f"{date_match.group(1)}-{date_match.group(2)}-{date_match.group(3)} "
-                    f"{date_match.group(4)}"
-                ),
+                "trade_time": _trade_time(date_match),
                 "status": "cancelled"
                 if ("交易关闭" in blob or "已撤销" in blob)
                 else "ok",
@@ -210,6 +257,23 @@ def parse_ocr_items(items: Sequence[Sequence[Any]]) -> dict[str, Any]:
     }
 
 
+def _trade_time(date_match: re.Match[str]) -> str:
+    return f"{date_match.group(1)}-{date_match.group(2)}-{date_match.group(3)} {date_match.group(4)}"
+
+
+def _record_name_parts(record_lines: Sequence[dict[str, Any]]) -> list[str]:
+    parts: list[str] = []
+    for line in record_lines:
+        joined = "".join(item[4] for item in line["items"])
+        if "基金" in joined:
+            parts.append(re.split(r"基金[|I]?", joined, maxsplit=1)[-1])
+        elif parts and not DATETIME_RE.search(joined):
+            parts.append(joined)
+        if DATETIME_RE.search(joined):
+            break
+    return parts
+
+
 def extract_transactions(path: str | Path) -> dict[str, Any]:
     started = time.time()
     items = _ocr_image(Path(path))
@@ -217,6 +281,6 @@ def extract_transactions(path: str | Path) -> dict[str, Any]:
         raise OcrUnavailable("图片中没有识别到文字")
     parsed = parse_ocr_items(items)
     if not parsed["records"]:
-        raise OcrUnavailable("没有识别到买入/卖出记录，请确认截图包含交易明细")
+        raise OcrUnavailable("没有识别到买入/卖出/转换记录，请确认截图包含交易明细")
     parsed["elapsed"] = round(time.time() - started, 1)
     return parsed

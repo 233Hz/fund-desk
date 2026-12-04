@@ -62,6 +62,7 @@
       <button data-modal-tab="sources">数据源与存储</button>
       <button data-modal-tab="compare">数据源对比</button>
       <button data-modal-tab="status">同步状态</button>
+      <button data-modal-tab="account">账户与云同步</button>
     </nav>
     <div class="modal-body" id="modal-body"></div>
   </div>
@@ -71,6 +72,7 @@
 
 <script src="{{ url_for('static', filename='vendor/echarts.min.js', v=asset_version) }}"></script>
 <script src="{{ url_for('static', filename='vendor/gsap.min.js', v=asset_version) }}"></script>
+<script>window.FUND_SUPABASE = {{ supabase|tojson }};</script>
 <script src="{{ url_for('static', filename='vendor/supabase.js', v=asset_version) }}"></script>
 <script src="{{ url_for('static', filename='supabase-config.js', v=asset_version) }}"></script>
 <script src="{{ url_for('static', filename='portfolio-calc.js', v=asset_version) }}"></script>
