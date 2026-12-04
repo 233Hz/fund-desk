@@ -223,7 +223,7 @@
     homeTrend: null,
     calendarMode: 'amount',
     settingsOpen: false,
-    settingsTab: 'pool',
+    settingsTab: STATIC_MODE ? 'sources' : 'pool',
     settingsCompareCode: '',
   };
 
@@ -4541,22 +4541,44 @@ SUPABASE_ANON_KEY=your-anon-key</pre>
   async function renderSourcesTab(root, token) {
     if (STATIC_MODE) {
       const overview = state.overview || { sources: [] };
-      const cards = overview.sources
+      const sources = overview.sources || [];
+      const fundCodes = new Set();
+      for (const source of sources) {
+        for (const fund of source.funds || []) {
+          if (fund && fund.code) fundCodes.add(fund.code);
+        }
+      }
+      const totalFunds = fundCodes.size;
+      const totalRows = sources.reduce(
+        (sum, source) => sum + (Number(source.row_count) || 0),
+        0
+      );
+      const rows = sources
         .map(
-          (source) => `<div class="card panel">
-            <div class="panel-head">
-              <span class="panel-title">${esc(source.label)}</span>
-              ${source.available ? '<span class="pill status-ok">静态数据可用</span>' : '<span class="pill status-未同步">无数据</span>'}
-            </div>
-            <div class="info-grid two">
-              <div class="info-item"><div class="k">基金数</div><div class="v">${int(source.funds ? source.funds.length : 0)}</div></div>
-              <div class="info-item"><div class="k">净值记录</div><div class="v">${int(source.row_count || 0)}</div></div>
-            </div>
-          </div>`
+          (source) => `<tr>
+            <td>${sourcePill(source.name, source.label)}</td>
+            <td>${source.available ? '<span class="pill status-ok">静态数据可用</span>' : '<span class="pill status-未同步">无数据</span>'}</td>
+            <td class="num">${int(source.funds ? source.funds.length : 0)}</td>
+            <td class="num">${int(source.row_count || 0)}</td>
+          </tr>`
         )
         .join('');
       if (!beginTabCommit(root, token)) return;
-      root.innerHTML = `<div class="settings-section"><p class="panel-sub">GitHub Pages 静态站点只展示数据源概况，数据由 Actions 定时同步。</p></div>${cards}`;
+      root.innerHTML = `<div class="card panel">
+        <div class="panel-head">
+          <span class="panel-title">数据源概况</span>
+          <span class="panel-sub">${int(sources.length)} 个数据源 · ${int(totalFunds)} 只基金 · ${int(totalRows)} 条净值</span>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>数据源</th><th>状态</th><th class="num">基金数</th><th class="num">净值记录</th></tr></thead>
+            <tbody>${rows || '<tr><td colspan="4" class="muted">暂无数据源</td></tr>'}</tbody>
+          </table>
+        </div>
+      </div>
+      <div class="settings-section">
+        <p class="panel-sub">行情由 GitHub Actions 定时同步并导出静态文件；新增基金需提交 config.yaml 后重新构建。持仓和交易保存在 Supabase。</p>
+      </div>`;
       return;
     }
     const data = await loadConfig(true);
@@ -4915,9 +4937,14 @@ SUPABASE_ANON_KEY=your-anon-key</pre>
   }
 
   /* ---------------------------------------------------------- settings modal */
+  function normalizeSettingsTab(tab) {
+    return STATIC_MODE && tab === 'pool' ? 'sources' : tab;
+  }
+
   function openSettings(tab = state.settingsTab, options = {}) {
     lastFocusedElement = document.activeElement;
     state.settingsOpen = true;
+    tab = normalizeSettingsTab(tab);
     state.settingsTab = tab;
     if (options.code) state.settingsCompareCode = options.code;
     const modal = document.getElementById('settings-modal');
@@ -5003,6 +5030,10 @@ SUPABASE_ANON_KEY=your-anon-key</pre>
   async function renderSettingsTab() {
     const body = document.getElementById('modal-body');
     if (!body || !state.settingsOpen) return;
+    state.settingsTab = normalizeSettingsTab(state.settingsTab);
+    document.querySelectorAll('#modal-tabs [data-modal-tab]').forEach((button) => {
+      button.classList.toggle('active', button.dataset.modalTab === state.settingsTab);
+    });
     const token = ++settingsRenderSeq;
     const sub = document.getElementById('modal-sub');
     if (sub) sub.textContent = `当前数据源：${(activeSourceData() || {}).label || '—'}`;
@@ -5380,6 +5411,10 @@ SUPABASE_ANON_KEY=your-anon-key</pre>
   }
 
   function bindEvents() {
+    if (STATIC_MODE) {
+      const poolTab = document.querySelector('#modal-tabs [data-modal-tab="pool"]');
+      if (poolTab) poolTab.hidden = true;
+    }
     const importBtn = document.getElementById('import-btn');
     if (importBtn) {
       importBtn.addEventListener('click', () => {

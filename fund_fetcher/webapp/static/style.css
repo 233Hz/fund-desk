@@ -1962,6 +1962,7 @@ button { font: inherit; color: inherit; }
   scrollbar-width: none;
 }
 .modal-tabs::-webkit-scrollbar { display: none; }
+.modal-tabs button[hidden] { display: none; }
 .modal-tabs button {
   border: 0;
   background: transparent;
