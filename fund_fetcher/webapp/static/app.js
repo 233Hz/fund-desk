@@ -48,11 +48,12 @@
   const RANGE_DAYS = { '1M': 31, '3M': 92, '6M': 183, '1Y': 366, '3Y': 1096, ALL: null };
   const RANGE_LABELS = { '1M': '近1月', '3M': '近3月', '6M': '近6月', '1Y': '近1年', '3Y': '近3年', ALL: '成立来' };
   const HOME_RANGES = ['3M', '6M', '1Y', 'ALL'];
-  const SOURCE_COLOR = { eastmoney: '#1e40af', danjuan: '#0f766e', sina: '#6d28d9' };
+  const SOURCE_COLOR = { eastmoney: '#3d5a8a', danjuan: '#2f6f66', sina: '#6b5b95' };
   const STATUS_CLASS = { '正常': 'ok', '待更新': '待更新', '失败': '失败', '未同步': '未同步', '无数据': '无数据' };
   const PAGE_SIZE = 50;
-  const ALLOC_COLORS = ['#2563eb', '#0d9488', '#d97706', '#dc2626', '#7c3aed', '#0284c7', '#9ca3af'];
-  const CHART_FONT = '"PT Sans", "PingFang SC", "Microsoft YaHei", sans-serif';
+  const ALLOC_COLORS = ['#18181b', '#343438', '#52525a', '#76767e', '#9c9ca3', '#c4c4ca'];
+  const ALLOC_OTHER_COLOR = '#dedee1';
+  const CHART_FONT = '"PT Sans", "MiSans", "PingFang SC", "Microsoft YaHei", sans-serif';
   const REDUCED_MOTION = Boolean(
     window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
   );
@@ -328,7 +329,7 @@
 
   function hexA(hex, alpha) {
     const value = String(hex || '').replace('#', '');
-    if (value.length !== 6) return `rgba(59, 130, 246, ${alpha})`;
+    if (value.length !== 6) return `rgba(24, 24, 27, ${alpha})`;
     const r = parseInt(value.slice(0, 2), 16);
     const g = parseInt(value.slice(2, 4), 16);
     const b = parseInt(value.slice(4, 6), 16);
@@ -368,6 +369,27 @@
     };
   }
 
+  function tooltipBase(tokens) {
+    return {
+      backgroundColor: tokens.tooltipBg,
+      borderColor: tokens.line,
+      borderWidth: 1,
+      padding: [10, 12],
+      textStyle: { color: tokens.text, fontSize: 12 },
+      extraCssText: 'border-radius: 10px; box-shadow: 0 12px 32px rgba(17, 17, 19, 0.12);',
+    };
+  }
+
+  function areaGradient(color, alpha = 0.14) {
+    if (typeof echarts !== 'undefined' && echarts.graphic && echarts.graphic.LinearGradient) {
+      return new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+        { offset: 0, color: hexA(color, alpha) },
+        { offset: 1, color: hexA(color, 0) },
+      ]);
+    }
+    return hexA(color, alpha * 0.6);
+  }
+
   function statusPill(label) {
     return `<span class="pill status-${STATUS_CLASS[label] || '未同步'}">${esc(label)}</span>`;
   }
@@ -391,18 +413,18 @@
       return value && value.trim() ? value.trim() : fallback;
     };
     return {
-      text: read('--text', '#0f172a'),
-      muted: read('--muted', '#64748b'),
-      dim: read('--dim', '#94a3b8'),
-      line: read('--line', '#e5e7eb'),
-      lineStrong: read('--line-strong', '#cbd5e1'),
+      text: read('--text', '#111113'),
+      muted: read('--muted', '#6b6b73'),
+      dim: read('--dim', '#9a9aa2'),
+      line: read('--line', 'rgba(17, 17, 19, 0.07)'),
+      lineStrong: read('--line-strong', 'rgba(17, 17, 19, 0.14)'),
       panel: read('--panel', '#ffffff'),
-      panel2: read('--panel-2', '#f8fafc'),
+      panel2: read('--panel-2', '#fafafa'),
       tooltipBg: read('--tooltip-bg', '#ffffff'),
-      accent: read('--accent', '#3b82f6'),
-      up: read('--up', '#dc2626'),
-      down: read('--down', '#059669'),
-      warning: read('--color-warning', '#d97706'),
+      accent: read('--accent', '#18181b'),
+      up: read('--up', '#b83b38'),
+      down: read('--down', '#2f7d62'),
+      warning: read('--color-warning', '#b26a1b'),
     };
   }
 
@@ -1357,11 +1379,11 @@
                   <button type="button" data-cal-mode="amount" class="${state.calendarMode === 'amount' ? 'active' : ''}" aria-pressed="${state.calendarMode === 'amount'}">收益额</button>
                   <button type="button" data-cal-mode="pct" class="${state.calendarMode === 'pct' ? 'active' : ''}" aria-pressed="${state.calendarMode === 'pct'}">收益率</button>
                 </div>
-                <span class="cal-legend">
+                <div class="cal-legend">
                   <span class="is-loss">亏损</span>
-                  <i class="cal-swatch loss-2"></i><i class="cal-swatch flat"></i><i class="cal-swatch gain-2"></i>
+                  <i class="cal-swatch loss-strong"></i><i class="cal-swatch loss-weak"></i><i class="cal-swatch flat"></i><i class="cal-swatch gain-weak"></i><i class="cal-swatch gain-strong"></i>
                   <span class="is-gain">盈利</span>
-                </span>
+                </div>
               </div>
             </div>
             <div id="calendar-chart" class="calendar-body"></div>
@@ -1694,14 +1716,12 @@
     const chart = initChart(container);
     chart.setOption({
       animationDuration: CHART_ANIMATION,
-      grid: { left: 16, right: 18, top: 24, bottom: 34, containLabel: true },
+      grid: { left: 12, right: 18, top: 20, bottom: 30, containLabel: true },
       tooltip: {
+        ...tooltipBase(tokens),
         trigger: 'axis',
-        backgroundColor: tokens.tooltipBg,
-        borderColor: tokens.lineStrong,
-        padding: [8, 12],
-        textStyle: { color: tokens.text, fontSize: 12 },
-        axisPointer: { type: 'line', lineStyle: { color: tokens.lineStrong } },
+        confine: true,
+        axisPointer: { type: 'line', lineStyle: { color: tokens.lineStrong, width: 1 } },
         formatter: (params) => {
           if (!params || !params.length) return '';
           const index = params[0].dataIndex;
@@ -1719,7 +1739,7 @@
         type: 'category',
         data: dates,
         boundaryGap: false,
-        axisLine: { lineStyle: { color: tokens.lineStrong } },
+        axisLine: { lineStyle: { color: tokens.line } },
         axisTick: { show: false },
         axisLabel: axisLabelConfig(dates),
       },
@@ -1727,16 +1747,19 @@
         {
           type: 'value',
           scale: true,
+          splitNumber: 4,
           axisLabel: { color: tokens.muted, fontSize: 10, formatter: (value) => `¥${(value / 10000).toFixed(1)}万` },
-          splitLine: { lineStyle: { color: tokens.line } },
+          splitLine: { lineStyle: { color: tokens.line, type: 'dashed' } },
           axisLine: { show: false },
+          axisTick: { show: false },
         },
         {
           type: 'value',
           scale: true,
-          axisLabel: { color: tokens.muted, fontSize: 10, formatter: (value) => `¥${(value / 10000).toFixed(1)}万` },
+          axisLabel: { show: false },
           splitLine: { show: false },
           axisLine: { show: false },
+          axisTick: { show: false },
         },
       ],
       series: [
@@ -1744,21 +1767,29 @@
           name: '总资产',
           type: 'line',
           data: values,
+          smooth: 0.35,
+          smoothMonotone: 'x',
           showSymbol: false,
-          lineStyle: { width: 2.2, color: tokens.accent },
-          itemStyle: { color: tokens.accent },
-          areaStyle: {
-            color: hexA(tokens.accent, 0.08),
-          },
+          symbol: 'circle',
+          symbolSize: 6,
+          lineStyle: { width: 2, color: tokens.accent },
+          itemStyle: { color: tokens.accent, borderColor: tokens.panel, borderWidth: 2 },
+          emphasis: { focus: 'series', scale: 1.4 },
+          areaStyle: { color: areaGradient(tokens.accent, 0.12), opacity: 1 },
         },
         {
           name: '累计收益',
           type: 'line',
           yAxisIndex: 1,
           data: profits,
+          smooth: 0.35,
+          smoothMonotone: 'x',
           showSymbol: false,
-          lineStyle: { width: 1.6, color: tokens.muted, type: [6, 4] },
-          itemStyle: { color: tokens.muted },
+          symbol: 'circle',
+          symbolSize: 5,
+          lineStyle: { width: 1.5, color: tokens.muted, type: [5, 4], opacity: 0.8 },
+          itemStyle: { color: tokens.muted, borderColor: tokens.panel, borderWidth: 2 },
+          emphasis: { focus: 'series', scale: 1.3 },
         },
       ],
     });
@@ -1794,7 +1825,7 @@
         value: holdings
           .slice(6)
           .reduce((sum, item) => sum + Number(item.holdings.market_value), 0),
-        color: chartTokens().muted,
+        color: ALLOC_OTHER_COLOR,
       });
     }
     if (!window.echarts) {
@@ -1806,32 +1837,36 @@
     chart.setOption({
       animationDuration: CHART_ANIMATION,
       tooltip: {
+        ...tooltipBase(tokens),
         trigger: 'item',
-        backgroundColor: tokens.tooltipBg,
-        borderColor: tokens.lineStrong,
-        textStyle: { color: tokens.text, fontSize: 12 },
-        formatter: (param) => `${esc(param.name)}<br/><b>¥${money(param.value)}</b> · ${param.percent}%`,
+        confine: true,
+        formatter: (param) => `<div class="chart-tip-date">${esc(param.name)}</div>
+          <div class="chart-tip-row"><span>持仓市值</span><b>¥${money(param.value)}</b></div>
+          <div class="chart-tip-row"><span>占比</span><b>${param.percent}%</b></div>`,
       },
       title: {
         text: `¥${compactMoney(total)}`,
         subtext: '总市值',
         left: 'center',
         top: '38%',
-        textStyle: { color: tokens.text, fontSize: 15, fontWeight: 700 },
-        subtextStyle: { color: tokens.muted, fontSize: 12 },
+        textStyle: { color: tokens.text, fontSize: 16, fontWeight: 700 },
+        subtextStyle: { color: tokens.muted, fontSize: 11 },
       },
       series: [
         {
           type: 'pie',
-          radius: ['58%', '80%'],
+          radius: ['62%', '82%'],
           center: ['50%', '50%'],
           avoidLabelOverlap: true,
+          minAngle: 3,
+          padAngle: 1.5,
           label: { show: false },
           itemStyle: {
             borderColor: tokens.panel,
-            borderWidth: 3,
-            borderRadius: 4,
+            borderWidth: 2,
+            borderRadius: 3,
           },
+          emphasis: { scale: true, scaleSize: 4 },
           data: top.map((entry) => ({
             name: entry.name,
             value: entry.value,
@@ -2395,14 +2430,12 @@
     const chart = initChart(container);
     chart.setOption({
       animationDuration: CHART_ANIMATION,
-      grid: { left: 12, right: 16, top: 18, bottom: 38, containLabel: true },
+      grid: { left: 12, right: 16, top: 18, bottom: 34, containLabel: true },
       tooltip: {
+        ...tooltipBase(tokens),
         trigger: 'axis',
-        backgroundColor: tokens.tooltipBg,
-        borderColor: tokens.lineStrong,
-        padding: [8, 12],
-        textStyle: { color: tokens.text, fontSize: 12 },
-        axisPointer: { type: 'line', lineStyle: { color: tokens.lineStrong } },
+        confine: true,
+        axisPointer: { type: 'line', lineStyle: { color: tokens.lineStrong, width: 1 } },
         formatter: (params) => {
           if (!params || !params.length) return '';
           const row = rows[params[0].dataIndex];
@@ -2432,7 +2465,7 @@
         type: 'category',
         data: dates,
         boundaryGap: false,
-        axisLine: { lineStyle: { color: tokens.lineStrong } },
+        axisLine: { lineStyle: { color: tokens.line } },
         axisTick: { show: false },
         axisLabel: axisLabelConfig(dates),
       },
@@ -2441,9 +2474,11 @@
           type: 'value',
           scale: true,
           position: 'left',
+          splitNumber: 4,
           axisLabel: { color: tokens.muted, fontSize: 10 },
-          splitLine: { lineStyle: { color: tokens.line } },
+          splitLine: { lineStyle: { color: tokens.line, type: 'dashed' } },
           axisLine: { show: false },
+          axisTick: { show: false },
         },
       ],
       series: [
@@ -2455,16 +2490,18 @@
                 symbol: 'none',
                 silent: true,
                 animation: false,
-                lineStyle: { color: tokens.warning, type: [5, 4], width: 1.4 },
+                lineStyle: { color: tokens.warning, type: [5, 4], width: 1.2 },
                 label: {
                   position: 'insideEndTop',
-                  distance: 2,
+                  distance: 4,
                   formatter: `持仓成本 ${num(costNav, 4)}`,
                   color: tokens.warning,
                   fontSize: 10,
                   backgroundColor: tokens.panel,
-                  padding: [2, 4],
-                  borderRadius: 3,
+                  borderColor: tokens.line,
+                  borderWidth: 1,
+                  padding: [3, 6],
+                  borderRadius: 4,
                 },
                 data: [{ yAxis: costNav }],
               },
@@ -2480,16 +2517,19 @@
       name,
       type: 'line',
       data,
+      smooth: 0.25,
+      smoothMonotone: 'x',
       showSymbol: false,
       symbol: 'circle',
       symbolSize: 5,
       connectNulls: false,
-      lineStyle: { width: 2, color },
-      itemStyle: { color },
-      emphasis: { focus: 'series' },
+      lineStyle: { width: 1.8, color },
+      itemStyle: { color, borderColor: '#ffffff', borderWidth: 2 },
+      emphasis: { focus: 'series', scale: 1.4 },
       areaStyle: area
         ? {
-          color: hexA(color, 0.08),
+          color: areaGradient(color, 0.13),
+          opacity: 1,
         }
         : undefined,
     };
@@ -3981,10 +4021,10 @@
       animationDuration: CHART_ANIMATION,
       grid: { left: 12, right: 20, top: 24, bottom: longRange ? 62 : 42, containLabel: true },
       tooltip: {
+        ...tooltipBase(tokens),
         trigger: 'axis',
-        backgroundColor: tokens.tooltipBg,
-        borderColor: tokens.lineStrong,
-        textStyle: { color: tokens.text, fontSize: 12 },
+        confine: true,
+        axisPointer: { type: 'line', lineStyle: { color: tokens.lineStrong, width: 1 } },
         formatter: (params) => {
           if (!params || !params.length) return '';
           const lines = [`<div class="chart-tip-date">${esc(params[0].axisValue)}</div>`];
@@ -4001,16 +4041,18 @@
         type: 'category',
         data: dates,
         boundaryGap: false,
-        axisLine: { lineStyle: { color: tokens.lineStrong } },
+        axisLine: { lineStyle: { color: tokens.line } },
         axisTick: { show: false },
         axisLabel: axisLabelConfig(dates),
       },
       yAxis: [{
         type: 'value',
         scale: true,
+        splitNumber: 4,
         axisLabel: { color: tokens.muted, fontSize: 10, formatter: '{value}%' },
-        splitLine: { lineStyle: { color: tokens.line } },
+        splitLine: { lineStyle: { color: tokens.line, type: 'dashed' } },
         axisLine: { show: false },
+        axisTick: { show: false },
       }],
       dataZoom: [
         { type: 'inside', throttle: 50 },
@@ -4019,10 +4061,12 @@
             type: 'slider',
             height: 16,
             bottom: 8,
+            borderRadius: 8,
             borderColor: 'transparent',
             backgroundColor: tokens.panel2,
-            fillerColor: 'rgba(59, 130, 246, .10)',
-            handleStyle: { color: '#6a707e' },
+            fillerColor: hexA(tokens.accent, 0.08),
+            handleStyle: { color: tokens.muted, borderColor: tokens.muted },
+            moveHandleStyle: { color: tokens.lineStrong },
             textStyle: { color: tokens.muted, fontSize: 10 },
           }]
           : []),
@@ -4031,17 +4075,21 @@
         name: item.name,
         type: 'line',
         data: item.data,
+        smooth: 0.2,
+        smoothMonotone: 'x',
         showSymbol: false,
+        symbol: 'circle',
+        symbolSize: 5,
         connectNulls: false,
         z: item.isBaseline ? 1 : 5,
         lineStyle: {
-          width: item.isBaseline ? 2.4 : 1.5,
+          width: item.isBaseline ? 2 : 1.4,
           type: item.dash,
           color: item.color,
-          opacity: item.isBaseline ? 0.45 : 1,
+          opacity: item.isBaseline ? 0.55 : 0.95,
         },
         itemStyle: { color: item.color },
-        emphasis: { focus: 'series', lineStyle: { width: 3, opacity: 1 } },
+        emphasis: { focus: 'series', scale: 1.4, lineStyle: { width: 2.4, opacity: 1 } },
       })),
     });
   }
