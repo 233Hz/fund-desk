@@ -137,7 +137,7 @@ python -m fund_fetcher web --host 0.0.0.0     # 局域网访问（无鉴权，�
   - 按数据源或整只基金删除本地数据（同步进行中会拒绝删除）
 
 技术栈：Flask + 原生 JS + ECharts + GSAP + Supabase JS（ECharts、GSAP 与 Supabase JS 已内置在 `static/vendor/`，无需 CDN）。
-界面为 Stitch「fund-desk」视觉体系：中性浅灰画布 `#f9fafb`、白色描边卡片 `#e5e7eb`、墨黑主色 `#18181b`、涨红跌绿；标题用 Baskervville 衬线、正文 PT Sans、数字 Source Code Pro，图标为自托管的 Material Symbols Outlined 子集；圆角 8/12px、卡片无阴影、120ms ease-out；内容宽度 1440px，移动端 390px 起可用。
+界面为 Stitch「fund-desk」视觉体系：中性浅灰画布 `#f9fafb`、白色描边卡片 `#e5e7eb`、墨黑主色 `#18181b`、涨红跌绿；标题用 Baskervville 衬线、正文 PT Sans、数字 Source Code Pro，图标为自托管的 Material Symbols Outlined 子集；圆角按控件尺寸分 6/10/14/18px 与胶囊档，并使用 superellipse(2) 连续圆角（不支持 corner-shape 的浏览器自动回退普通圆角）、120ms ease-out；内容宽度 1440px，移动端 390px 起可用。
 读接口直接查 `data/<source>.db`；写操作只有三个：改基金池、触发同步、删除数据。
 
 | 接口 | 说明 |

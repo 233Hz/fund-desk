@@ -376,7 +376,8 @@
       borderWidth: 1,
       padding: [10, 12],
       textStyle: { color: tokens.text, fontSize: 12 },
-      extraCssText: 'border-radius: 10px; box-shadow: 0 12px 32px rgba(17, 17, 19, 0.12);',
+      // 与 CSS 自定义属性共用同一套圆角/连续曲率规则，描边与阴影随轮廓变化
+      extraCssText: 'border-radius: var(--radius-control); corner-shape: var(--corner-shape); box-shadow: 0 12px 32px rgba(17, 17, 19, 0.12);',
     };
   }
 
@@ -412,6 +413,10 @@
       const value = css.getPropertyValue(name);
       return value && value.trim() ? value.trim() : fallback;
     };
+    const readPx = (name, fallback) => {
+      const value = parseFloat(read(name, ''));
+      return Number.isFinite(value) ? value : fallback;
+    };
     return {
       text: read('--text', '#111113'),
       muted: read('--muted', '#6b6b73'),
@@ -425,6 +430,8 @@
       up: read('--up', '#b83b38'),
       down: read('--down', '#2f7d62'),
       warning: read('--color-warning', '#b26a1b'),
+      radiusCompact: readPx('--radius-compact', 6),
+      radiusPill: readPx('--radius-pill', 999),
     };
   }
 
@@ -1864,7 +1871,7 @@
           itemStyle: {
             borderColor: tokens.panel,
             borderWidth: 2,
-            borderRadius: 3,
+            borderRadius: tokens.radiusCompact,
           },
           emphasis: { scale: true, scaleSize: 4 },
           data: top.map((entry) => ({
@@ -2501,7 +2508,7 @@
                   borderColor: tokens.line,
                   borderWidth: 1,
                   padding: [3, 6],
-                  borderRadius: 4,
+                  borderRadius: tokens.radiusCompact,
                 },
                 data: [{ yAxis: costNav }],
               },
@@ -4061,7 +4068,7 @@
             type: 'slider',
             height: 16,
             bottom: 8,
-            borderRadius: 8,
+            borderRadius: tokens.radiusPill,
             borderColor: 'transparent',
             backgroundColor: tokens.panel2,
             fillerColor: hexA(tokens.accent, 0.08),
